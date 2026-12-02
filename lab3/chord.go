@@ -5,6 +5,7 @@ import (
 	"math/big"
 )
 
+// Initializes a node with its identifier, configuration and local state.
 func NewNode(cfg Config, rpcCall RPCFunc) (*Node, error) {
 	var id *big.Int
 
@@ -41,12 +42,14 @@ func NewNode(cfg Config, rpcCall RPCFunc) (*Node, error) {
 	return node, nil
 }
 
+// Creates a new ring containing only the local node.
 func (n *Node) create() {
 	n.mu.Lock()
 	defer n.mu.Unlock()
 
 	n.Successors = make([]NodeRef, n.Config.SuccessorCount)
 
+	// Initially, all successors and fingers point to the local node.
 	for i := range n.Successors {
 		n.Successors[i] = n.SelfRef
 	}
