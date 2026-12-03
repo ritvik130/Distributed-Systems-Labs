@@ -2,11 +2,12 @@ package main
 
 import (
 	"fmt"
-	"os"
 	"net"
+	"os"
 	"path/filepath"
 )
 
+// Reads a local file and stores it on the node responsible for its key.
 func storeFileCommand(node *Node, path string) {
 	content, err := os.ReadFile(path)
 	if err != nil {
@@ -14,6 +15,7 @@ func storeFileCommand(node *Node, path string) {
 		return
 	}
 
+	// Hash the filename rather than the full local path.
 	filename := filepath.Base(path)
 	key := hashString(filename)
 
@@ -36,6 +38,7 @@ func storeFileCommand(node *Node, path string) {
 	fmt.Println("Stored", filename, "on node:", nodeInfo(owner))
 }
 
+// Finds the owner of a filename and retrieves its contents.
 func lookupCommand(node *Node, filename string) {
 	key := hashString(filename)
 
@@ -71,6 +74,7 @@ func lookupCommand(node *Node, filename string) {
 	fmt.Println(content)
 }
 
+// Formats a node reference for CLI output.
 func nodeInfo(ref NodeRef) string {
 	host, port, err := net.SplitHostPort(ref.Address)
 	if err != nil {

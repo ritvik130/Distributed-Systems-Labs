@@ -3,11 +3,14 @@ package main
 import (
 	"bufio"
 	"fmt"
+	"net"
 	"os"
 	"strings"
 )
 
+// Prints a snapshot of the local routing and storage state.
 func printState(node *Node) {
+	// Copy topology state before printing so maintenance can continue.
 	node.mu.Lock()
 	self := node.SelfRef
 
@@ -51,6 +54,7 @@ func printState(node *Node) {
 			continue
 		}
 
+		// Skip consecutive finger entries that point to the same node.
 		if previous.ID != nil && finger.ID.Cmp(previous.ID) == 0 {
 			continue
 		}
@@ -60,6 +64,7 @@ func printState(node *Node) {
 	}
 }
 
+// Reads and executes commands from standard input.
 func commandLoop(node *Node) {
 	scanner := bufio.NewScanner(os.Stdin)
 
@@ -101,6 +106,7 @@ func commandLoop(node *Node) {
 	select {}
 }
 
+// Initializes the node and starts its server, maintenance and CLI.
 func main() {
 	cfg, err := parseFlags(os.Args[1:])
 	if err != nil {
@@ -114,23 +120,26 @@ func main() {
 		os.Exit(1)
 	}
 
-	listener, err := listen(cfg.Address)
+	// Bind the listener before starting the ring.
+	listener, err := net.Listen("tcp", cfg.Address)
 	if err != nil {
 		fmt.Println("error:", err)
 		os.Exit(1)
 	}
 
-	go acceptLoop(listener, node)
-
+	// Initialize routing state before accepting requests.
 	if cfg.JoinAddress == "" {
 		node.create()
 	} else {
 		err = node.join(cfg.JoinAddress)
 		if err != nil {
+			listener.Close()
 			fmt.Println("error: could not join ring:", err)
 			os.Exit(1)
 		}
 	}
+
+	go rpcServer(listener, node)
 
 	node.startMaintenance()
 

@@ -11,6 +11,7 @@ import (
 	"time"
 )
 
+// Checks that a numeric flag is within its allowed range.
 func validateRange(name string, value int, lowest int, highest int) error {
 	if value < lowest || value > highest {
 		return fmt.Errorf("%s must be between %d and %d, got %d", name, lowest, highest, value)
@@ -18,6 +19,7 @@ func validateRange(name string, value int, lowest int, highest int) error {
 	return nil
 }
 
+// Validates an optional hexadecimal node ID.
 func parseIDOverride(text string) (*big.Int, error) {
 	if text == "" {
 		return nil, nil
@@ -43,6 +45,7 @@ func parseIDOverride(text string) (*big.Int, error) {
 	return id, nil
 }
 
+// Parses and validates the command-line configuration.
 func parseFlags(args []string) (Config, error) {
 	fs := flag.NewFlagSet("chord", flag.ContinueOnError)
 
@@ -94,6 +97,7 @@ func parseFlags(args []string) (Config, error) {
 		return Config{}, err
 	}
 
+	// Both bootstrap flags must be supplied together.
 	hasJoinAddress := *joinAddress != ""
 	hasJoinPort := *joinPort != 0
 
@@ -117,9 +121,10 @@ func parseFlags(args []string) (Config, error) {
 		return Config{}, err
 	}
 
+	// Build the configuration and convert intervals from milliseconds.
 	var cfg Config
 	cfg.Address = net.JoinHostPort(*address, strconv.Itoa(*port))
-	cfg.IDOverride = *idText
+	cfg.IDOverride = strings.TrimPrefix(*idText, "0x")
 	cfg.StabilizeInterval = time.Duration(*ts) * time.Millisecond
 	cfg.FixFingersInterval = time.Duration(*tff) * time.Millisecond
 	cfg.CheckPredInterval = time.Duration(*tcp) * time.Millisecond

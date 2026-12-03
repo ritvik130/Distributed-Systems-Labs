@@ -11,24 +11,24 @@ import (
 // Used for dialing, reading and writing, on both client and server.
 const rpcTimeout = 2 * time.Second
 
-func rpcServer(address string, node *Node) error {
-	listener, err := net.Listen("tcp", address)
-	if err != nil {
-		return fmt.Errorf("TCP listen error: %w", err)
-	}
+// Accepts incoming RPC connections.
+func rpcServer(listener net.Listener, node *Node) {
 	defer listener.Close()
 
-	fmt.Println("RPC server listening on", address)
+	fmt.Println("RPC server listening on", listener.Addr())
 
 	for {
 		conn, err := listener.Accept()
 		if err != nil {
-			return fmt.Errorf("accept error: %w", err)
+			fmt.Println("accept error:", err)
+			return
 		}
+
 		go handleConnection(conn, node)
 	}
 }
 
+// Handles one RPC request and response per TCP connection.
 func handleConnection(conn net.Conn, node *Node) {
 	defer conn.Close()
 
@@ -49,7 +49,9 @@ func handleConnection(conn net.Conn, node *Node) {
 	}
 }
 
+// Dispatches a decoded request to the corresponding RPC handler.
 func dispatch(request Request, node *Node) (resp Response) {
+
 	defer func() {
 		if r := recover(); r != nil {
 			fmt.Println("panic while handling", request.Method, ":", r)
@@ -58,29 +60,29 @@ func dispatch(request Request, node *Node) (resp Response) {
 	}()
 
 	switch request.Method {
-	case "Ping":
+	case "Chord.Ping":
 		return respond(handlePing(), nil)
 
-	case "GetPredecessor":
+	case "Chord.GetPredecessor":
 		return respond(handleGetPredecessor(node), nil)
 
-	case "GetSuccessors":
+	case "Chord.GetSuccessors":
 		return respond(handleGetSuccessors(node), nil)
 
-	case "Notify":
+	case "Chord.Notify":
 		var args NotifyArgs
 		if err := json.Unmarshal(request.Payload, &args); err != nil {
 			return fail("invalid Notify request")
 		}
 		return respond(handleNotify(node, args))
 
-	case "FindSuccessor":
+	case "Chord.FindSuccessor":
 		var args FindSuccessorArgs
 		if err := json.Unmarshal(request.Payload, &args); err != nil {
 			return fail("invalid FindSuccessor request")
 		}
 		return respond(handleFindSuccessor(node, args))
-	
+
 	case "Chord.PutFile":
 		var args PutFileArgs
 		err := json.Unmarshal(request.Payload, &args)
@@ -121,63 +123,45 @@ func respond(value any, err error) Response {
 	return Response{Success: true, Payload: payload}
 }
 
+// Builds an error response for the caller.
 func fail(message string) Response {
 	return Response{Success: false, Error: message}
 }
 
+// Acknowledges a liveness check.
 func handlePing() Ack {
 	return Ack{OK: true}
 }
 
+// Returns the current predecessor.
 func handleGetPredecessor(node *Node) GetPredecessorReply {
-	node.mu.Lock()
-	defer node.mu.Unlock()
-
-	reply := GetPredecessorReply{}
-	if node.Predecessor != nil {
-		reply.HasPredecessor = true
-		reply.Node = *node.Predecessor
-	}
-	return reply
+	return node.getPredecessor()
 }
 
+// Returns a snapshot of the successor list.
 func handleGetSuccessors(node *Node) GetSuccessorsReply {
-	node.mu.Lock()
-	defer node.mu.Unlock()
-
-	successors := make([]NodeRef, len(node.Successors))
-	copy(successors, node.Successors)
-	return GetSuccessorsReply{Successors: successors}
+	return GetSuccessorsReply{
+		Successors: node.getSuccessors(),
+	}
 }
 
+// Passes a predecessor candidate to the Chord core.
 func handleNotify(node *Node, args NotifyArgs) (Ack, error) {
-	if args.Node.ID == nil {
-		return Ack{}, errors.New("notify: candidate has no ID")
+	err := node.notify(args.Node)
+
+	if err != nil {
+		return Ack{}, err
 	}
 
-	node.mu.Lock()
-	defer node.mu.Unlock()
-
-	// Ignore a node notifying us with our own ID.
-	if args.Node.ID.Cmp(node.SelfRef.ID) == 0 {
-		return Ack{OK: true}, nil
-	}
-
-	if node.Predecessor == nil ||
-		between(args.Node.ID, node.Predecessor.ID, node.SelfRef.ID, false) {
-		candidate := args.Node
-		node.Predecessor = &candidate
-	}
 	return Ack{OK: true}, nil
 }
 
+// Returns the owner or alternative routing hops.
 func handleFindSuccessor(node *Node, args FindSuccessorArgs) (FindSuccessorReply, error) {
-	if args.ID == nil {
-		return FindSuccessorReply{}, errors.New("FindSuccessor: missing ID")
-	}
 	return node.findSuccessor(args.ID)
 }
 
+// Stores an incoming file in local storage.
 func handlePutFile(node *Node, args PutFileArgs) (Ack, error) {
 	if args.Filename == "" {
 		return Ack{}, errors.New("PutFile: empty filename")
@@ -187,6 +171,7 @@ func handlePutFile(node *Node, args PutFileArgs) (Ack, error) {
 	return Ack{OK: true}, nil
 }
 
+// Retrieves a file from local storage.
 func handleGetFile(node *Node, args GetFileArgs) (GetFileReply, error) {
 	if args.Filename == "" {
 		return GetFileReply{}, errors.New("GetFile: empty filename")
@@ -196,6 +181,7 @@ func handleGetFile(node *Node, args GetFileArgs) (GetFileReply, error) {
 	return GetFileReply{Found: found, Content: content}, nil
 }
 
+// Stores a batch of incoming files.
 func handleTransferFiles(node *Node, args TransferFilesArgs) (Ack, error) {
 	for filename, content := range args.Files {
 		node.storeFile(filename, content)
