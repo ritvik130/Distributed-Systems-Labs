@@ -13,10 +13,12 @@ type Node struct {
 
 	Config Config
 
+	// Accessed only by the fixFingers maintenance goroutine.
 	nextFinger int
 
 	mu      sync.Mutex // Protects topology state.
 	filesMu sync.Mutex // Protects local file storage.
 
+	// RPC implementation used for communication with other nodes.
 	rpcCall RPCFunc
 }
