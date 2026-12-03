@@ -49,14 +49,9 @@ func (n *Node) notify(candidate NodeRef) error {
 	if n.Predecessor == nil ||
 		between(candidate.ID, n.Predecessor.ID, n.SelfRef.ID, false) {
 
-		// oldPred := n.Predecessor
 		n.Predecessor = &candidate
 
 		n.mu.Unlock()
-
-		// Enable file migration after integrating the storage implementation.
-		// n.onPredecessorChanged(oldPred, candidate)
-
 		return nil
 	}
 
@@ -249,9 +244,10 @@ func runPeriodic(interval time.Duration, task func()) {
 	}
 }
 
-// Starts the three independent Chord maintenance goroutines.
+// Starts the four independent Chord maintenance goroutines.
 func (n *Node) startMaintenance() {
 	go runPeriodic(n.Config.StabilizeInterval, n.stabilize)
 	go runPeriodic(n.Config.FixFingersInterval, n.fixFingers)
 	go runPeriodic(n.Config.CheckPredInterval, n.checkPredecessor)
+	go runPeriodic(n.Config.StabilizeInterval, n.migrateFiles)
 }
