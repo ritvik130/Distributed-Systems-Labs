@@ -101,6 +101,9 @@ func commandLoop(node *Node) {
 			fmt.Println("unknown command:", command)
 		}
 	}
+	if err := scanner.Err(); err != nil {
+		fmt.Println("error reading input:", err)
+	}
 
 	// Input has closed, but the node should keep running.
 	select {}

@@ -236,6 +236,9 @@ func tcpTestProcess(t *testing.T, port, id, bootstrap string) *chordTestProcess 
 		for scanner.Scan() {
 			p.lines <- scanner.Text()
 		}
+		if err := scanner.Err(); err != nil {
+			t.Errorf("reading child process output: %v", err)
+		}
 	}()
 	t.Cleanup(func() {
 		input.Close()
