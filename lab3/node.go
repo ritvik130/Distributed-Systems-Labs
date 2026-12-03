@@ -1,6 +1,9 @@
 package main
 
-import "sync"
+import (
+	"os"
+	"sync"
+)
 
 // Holds the local state of a Chord node.
 type Node struct {
@@ -9,16 +12,22 @@ type Node struct {
 	Predecessor *NodeRef
 	FingerTable []NodeRef
 
+	// Temporary: remove once disk storage is fully integrated.
 	Files map[string]string
+
+	StorageDir        string
+	PrimaryStorageDir string
+	ReplicaStorageDir string
+
+	PrimaryRoot *os.Root
+	ReplicaRoot *os.Root
 
 	Config Config
 
-	// Accessed only by the fixFingers maintenance goroutine.
 	nextFinger int
 
-	mu      sync.Mutex // Protects topology state.
-	filesMu sync.Mutex // Protects local file storage.
+	mu      sync.Mutex
+	filesMu sync.Mutex
 
-	// RPC implementation used for communication with other nodes.
 	rpcCall RPCFunc
 }

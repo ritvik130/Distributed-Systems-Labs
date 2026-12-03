@@ -36,6 +36,7 @@ type Config struct {
 	FixFingersInterval time.Duration
 	CheckPredInterval  time.Duration
 	SuccessorCount     int
+	StorageRoot        string
 }
 
 // Defines the RPC function used for communication between nodes.
