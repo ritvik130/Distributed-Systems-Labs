@@ -1,0 +1,42 @@
+services:
+  chord1:
+    build: .
+    image: chord-node
+    container_name: chord1
+
+    command:
+      - "-a"
+      - "172.20.0.10"
+      - "-p"
+      - "8000"
+      - "-data"
+      - "/data"
+      - "-ts"
+      - "5000"
+      - "-tff"
+      - "5000"
+      - "-tcp"
+      - "5000"
+      - "-r"
+      - "3"
+
+    networks:
+      chord-net:
+        ipv4_address: 172.20.0.10
+
+    volumes:
+      - chord1-data:/data
+      - ./test-data:/input:ro
+
+    stdin_open: true
+    tty: true
+
+networks:
+  chord-net:
+    external: true
+    name: chord-net
+
+volumes:
+  chord1-data:
+    external: true
+    name: chord1-data

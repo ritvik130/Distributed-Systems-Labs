@@ -29,11 +29,11 @@ func migrationTestName(t *testing.T, prefix string, match func(*big.Int) bool) s
 func migrationTestPair(t *testing.T) (*Node, *Node, string, string) {
 	t.Helper()
 	half := new(big.Int).Lsh(big.NewInt(1), 159)
-	n, err := NewNode(Config{Address: "migration-source", IDOverride: "0", SuccessorCount: 4}, nil)
+	n, err := NewNode(Config{Address: "migration-source", IDOverride: "0", SuccessorCount: 4, StorageRoot: t.TempDir()}, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
-	other, err := NewNode(Config{Address: "migration-target", IDOverride: half.Text(16), SuccessorCount: 4}, nil)
+	other, err := NewNode(Config{Address: "migration-target", IDOverride: half.Text(16), SuccessorCount: 4, StorageRoot: t.TempDir()}, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -113,6 +113,8 @@ func TestMigrationTransferAndDelete(t *testing.T) {
 	n.storeFile(moving, "hello\n世界")
 	n.storeFile(second, "")
 	n.storeFile(staying, "local")
+	_, movingVersion, _ := n.loadFileWithVersion(moving)
+	_, secondVersion, _ := n.loadFileWithVersion(second)
 	calls := 0
 	n.rpcCall = func(address, method string, request, reply any) error {
 		calls++
@@ -133,6 +135,12 @@ func TestMigrationTransferAndDelete(t *testing.T) {
 	migrationTestFile(t, n, staying, "local", true)
 	migrationTestFile(t, target, moving, "hello\n世界", true)
 	migrationTestFile(t, target, second, "", true)
+	if _, version, found := target.loadFileWithVersion(moving); !found || version != movingVersion {
+		t.Fatalf("migration changed primary version: got %d found=%v, want %d", version, found, movingVersion)
+	}
+	if _, version, found := target.loadFileWithVersion(second); !found || version != secondVersion {
+		t.Fatalf("migration changed empty-file version: got %d found=%v, want %d", version, found, secondVersion)
+	}
 	migrationTestFile(t, target, staying, "", false)
 	n.migrateFiles()
 	if calls != 1 {

@@ -206,31 +206,32 @@ func (n *Node) fixFingers() {
 // Checks whether the current predecessor is still reachable.
 func (n *Node) checkPredecessor() {
 	n.mu.Lock()
-	predecessor := n.Predecessor
+	if n.Predecessor == nil {
+		n.mu.Unlock()
+		return
+	}
+	predecessor := *n.Predecessor
 	n.mu.Unlock()
 
-	if predecessor == nil {
+	if n.rpcCall == nil {
+		return
+	}
+	var ack Ack
+	err := n.rpcCall(predecessor.Address, "Chord.Ping", Empty{}, &ack)
+	if err == nil && ack.OK {
 		return
 	}
 
-	var ack Ack
+	n.mu.Lock()
+	failed := n.Predecessor != nil && sameNode(*n.Predecessor, predecessor)
+	if failed {
+		n.Predecessor = nil
+	}
+	n.mu.Unlock()
 
-	err := n.rpcCall(
-		predecessor.Address,
-		"Chord.Ping",
-		Empty{},
-		&ack,
-	)
-
-	if err != nil || !ack.OK {
-		n.mu.Lock()
-
-		// Do not remove a new predecessor accepted during the RPC call.
-		if n.Predecessor == predecessor {
-			n.Predecessor = nil
-		}
-
-		n.mu.Unlock()
+	// Replicas of the failed predecessor are now candidates for promotion.
+	if failed {
+		n.promoteReplicas(predecessor)
 	}
 }
 
@@ -250,4 +251,5 @@ func (n *Node) startMaintenance() {
 	go runPeriodic(n.Config.FixFingersInterval, n.fixFingers)
 	go runPeriodic(n.Config.CheckPredInterval, n.checkPredecessor)
 	go runPeriodic(n.Config.StabilizeInterval, n.migrateFiles)
+	go runPeriodic(n.Config.StabilizeInterval, n.repairStorage)
 }

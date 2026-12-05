@@ -58,6 +58,7 @@ func parseFlags(args []string) (Config, error) {
 	tcp := fs.Int("tcp", 0, "check predecessor interval in milliseconds")
 	successors := fs.Int("r", 0, "number of successors to keep")
 	idText := fs.String("i", "", "optional node ID override, in hex")
+	storageRoot := fs.String("data", "", "persistent storage directory for this node")
 
 	err := fs.Parse(args)
 	if err != nil {
@@ -129,6 +130,7 @@ func parseFlags(args []string) (Config, error) {
 	cfg.FixFingersInterval = time.Duration(*tff) * time.Millisecond
 	cfg.CheckPredInterval = time.Duration(*tcp) * time.Millisecond
 	cfg.SuccessorCount = *successors
+	cfg.StorageRoot = *storageRoot
 
 	if hasJoinAddress {
 		cfg.JoinAddress = net.JoinHostPort(*joinAddress, strconv.Itoa(*joinPort))

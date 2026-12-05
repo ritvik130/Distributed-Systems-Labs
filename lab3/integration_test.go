@@ -211,7 +211,7 @@ func tcpTestFreePort(t *testing.T) string {
 }
 func tcpTestProcess(t *testing.T, port, id, bootstrap string) *chordTestProcess {
 	t.Helper()
-	args := []string{"-test.run=^TestChordProcessChild$", "--", "-a", "127.0.0.1", "-p", port, "--ts", "30", "--tff", "10", "--tcp", "30", "-r", "4", "-i", id}
+	args := []string{"-test.run=^TestChordProcessChild$", "--", "-a", "127.0.0.1", "-p", port, "--ts", "30", "--tff", "10", "--tcp", "30", "-r", "4", "-i", id, "-data", t.TempDir()}
 	if bootstrap != "" {
 		args = append(args, "--ja", "127.0.0.1", "--jp", bootstrap)
 	}

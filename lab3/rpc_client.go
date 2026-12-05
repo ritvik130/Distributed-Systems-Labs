@@ -141,3 +141,38 @@ func transferFiles(address string, files map[string]string) error {
 	}
 	return nil
 }
+
+// Stores a replica file on a remote node.
+func putReplicaFile(address string, filename string, replica ReplicaFile) error {
+	args := PutReplicaFileArgs{Filename: filename, Replica: replica}
+
+	var reply Ack
+	err := call(address, "Chord.PutReplicaFile", args, &reply)
+	if err != nil {
+		return err
+	}
+	if !reply.OK {
+		return errors.New("PutReplicaFile: negative ack")
+	}
+	return nil
+}
+
+// Retrieves a replica file from a remote node.
+func getReplicaFile(address string, filename string) (GetReplicaFileReply, error) {
+	var reply GetReplicaFileReply
+	err := call(address, "Chord.GetReplicaFile", GetReplicaFileArgs{Filename: filename}, &reply)
+	return reply, err
+}
+
+// Sends a batch of replica files to a remote node.
+func transferReplicaFiles(address string, files map[string]ReplicaFile) error {
+	var reply Ack
+	err := call(address, "Chord.TransferReplicaFiles", TransferReplicaFilesArgs{Files: files}, &reply)
+	if err != nil {
+		return err
+	}
+	if !reply.OK {
+		return errors.New("TransferReplicaFiles: negative ack")
+	}
+	return nil
+}

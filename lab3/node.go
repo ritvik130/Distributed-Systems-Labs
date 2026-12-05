@@ -12,8 +12,9 @@ type Node struct {
 	Predecessor *NodeRef
 	FingerTable []NodeRef
 
-	// Temporary: remove once disk storage is fully integrated.
-	Files map[string]string
+	Files    map[string]string
+	Versions map[string]uint64
+	Replicas map[string]ReplicaFile
 
 	StorageDir        string
 	PrimaryStorageDir string

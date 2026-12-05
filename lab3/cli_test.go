@@ -1,6 +1,7 @@
 package main
 
 import (
+	"path/filepath"
 	"reflect"
 	"strings"
 	"testing"
@@ -20,6 +21,11 @@ func TestCLIValidFlags(t *testing.T) {
 	if !reflect.DeepEqual(cfg, want) {
 		t.Fatalf("got %+v, want %+v", cfg, want)
 	}
+	dataCfg, dataErr := parseFlags(append(cliTestArgs(), "-data", filepath.Join(t.TempDir(), "node-data")))
+	if dataErr != nil || dataCfg.StorageRoot == "" {
+		t.Fatalf("storage directory flag: %+v, %v", dataCfg, dataErr)
+	}
+
 	cfg, err = parseFlags(append(cliTestArgs(), "--ja", "127.0.0.1", "--jp", "5002", "-i", "0xabcdef"))
 	if err != nil || cfg.JoinAddress != "127.0.0.1:5002" || cfg.IDOverride != "abcdef" {
 		t.Fatalf("join config: %+v, %v", cfg, err)

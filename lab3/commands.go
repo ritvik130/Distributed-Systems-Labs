@@ -26,7 +26,10 @@ func storeFileCommand(node *Node, path string) {
 	}
 
 	if owner.Address == node.SelfRef.Address {
-		node.storeFile(filename, string(content))
+		if err := node.storeFileAndReplicate(filename, string(content)); err != nil {
+			fmt.Println("StoreFile: could not store the file locally:", err)
+			return
+		}
 	} else {
 		err = putFile(owner.Address, filename, string(content))
 		if err != nil {

@@ -35,7 +35,7 @@ func tcpTestNode(t *testing.T, id *big.Int, bootstrap *Node, address string) (*N
 		})
 	}
 	t.Cleanup(stop)
-	n, err := NewNode(Config{Address: listener.Addr().String(), IDOverride: id.Text(16), SuccessorCount: 4, StabilizeInterval: 20 * time.Millisecond, FixFingersInterval: 5 * time.Millisecond, CheckPredInterval: 20 * time.Millisecond}, call)
+	n, err := NewNode(Config{Address: listener.Addr().String(), IDOverride: id.Text(16), SuccessorCount: 4, StabilizeInterval: 20 * time.Millisecond, FixFingersInterval: 5 * time.Millisecond, CheckPredInterval: 20 * time.Millisecond, StorageRoot: t.TempDir()}, call)
 	if err != nil {
 		t.Fatal(err)
 	}

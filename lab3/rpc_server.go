@@ -106,6 +106,28 @@ func dispatch(request Request, node *Node) (resp Response) {
 			return fail("invalid TransferFiles request")
 		}
 		return respond(handleTransferFiles(node, args))
+
+	case "Chord.PutReplicaFile":
+		var args PutReplicaFileArgs
+		if err := json.Unmarshal(request.Payload, &args); err != nil {
+			return fail("invalid PutReplicaFile request")
+		}
+		return respond(handlePutReplicaFile(node, args))
+
+	case "Chord.GetReplicaFile":
+		var args GetReplicaFileArgs
+		if err := json.Unmarshal(request.Payload, &args); err != nil {
+			return fail("invalid GetReplicaFile request")
+		}
+		return respond(handleGetReplicaFile(node, args))
+
+	case "Chord.TransferReplicaFiles":
+		var args TransferReplicaFilesArgs
+		if err := json.Unmarshal(request.Payload, &args); err != nil {
+			return fail("invalid TransferReplicaFiles request")
+		}
+		return respond(handleTransferReplicaFiles(node, args))
+
 	default:
 		return fail("Unknown RPC method: " + request.Method)
 	}
@@ -167,7 +189,10 @@ func handlePutFile(node *Node, args PutFileArgs) (Ack, error) {
 		return Ack{}, errors.New("PutFile: empty filename")
 	}
 
-	node.storeFile(args.Filename, args.Content)
+	if err := node.storeFileAndReplicate(args.Filename, args.Content); err != nil {
+		return Ack{}, err
+	}
+
 	return Ack{OK: true}, nil
 }
 
@@ -177,14 +202,66 @@ func handleGetFile(node *Node, args GetFileArgs) (GetFileReply, error) {
 		return GetFileReply{}, errors.New("GetFile: empty filename")
 	}
 
-	content, found := node.loadFile(args.Filename)
-	return GetFileReply{Found: found, Content: content}, nil
+	content, version, found := node.loadFileWithVersion(args.Filename)
+	return GetFileReply{Found: found, Content: content, Version: version}, nil
 }
 
 // Stores a batch of incoming files.
 func handleTransferFiles(node *Node, args TransferFilesArgs) (Ack, error) {
 	for filename, content := range args.Files {
-		node.storeFile(filename, content)
+		var err error
+		if version, hasVersion := args.Versions[filename]; hasVersion {
+			err = node.storeFileWithVersion(filename, content, version)
+			if err == nil {
+				storedContent, storedVersion, found := node.loadFileWithVersion(filename)
+				if found {
+					err = node.replicateFile(filename, storedContent, storedVersion)
+				}
+			}
+		} else {
+			err = node.storeFileAndReplicate(filename, content)
+		}
+		if err != nil {
+			return Ack{OK: false}, fmt.Errorf("TransferFiles: failed to store %s: %w", filename, err)
+		}
 	}
+	return Ack{OK: true}, nil
+}
+
+// Stores an incoming replica in local replica storage.
+func handlePutReplicaFile(node *Node, args PutReplicaFileArgs) (Ack, error) {
+	if args.Filename == "" {
+		return Ack{}, errors.New("PutReplicaFile: empty filename")
+	}
+
+	if err := node.storeReplica(args.Filename, args.Replica); err != nil {
+		return Ack{}, err
+	}
+
+	return Ack{OK: true}, nil
+}
+
+// Retrieves a replica from local replica storage.
+func handleGetReplicaFile(node *Node, args GetReplicaFileArgs) (GetReplicaFileReply, error) {
+	if args.Filename == "" {
+		return GetReplicaFileReply{}, errors.New("GetReplicaFile: empty filename")
+	}
+
+	replica, found := node.loadReplica(args.Filename)
+	return GetReplicaFileReply{Found: found, Replica: replica}, nil
+}
+
+// Stores a batch of incoming replicas.
+func handleTransferReplicaFiles(node *Node, args TransferReplicaFilesArgs) (Ack, error) {
+	for filename, replica := range args.Files {
+		if err := node.storeReplica(filename, replica); err != nil {
+			return Ack{OK: false}, fmt.Errorf(
+				"TransferReplicaFiles: failed to store %s: %w",
+				filename,
+				err,
+			)
+		}
+	}
+
 	return Ack{OK: true}, nil
 }

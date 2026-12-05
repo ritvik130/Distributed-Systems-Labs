@@ -12,7 +12,7 @@ import (
 )
 
 func TestStorageLocal(t *testing.T) {
-	n, err := NewNode(Config{Address: "127.0.0.1:5001", SuccessorCount: 4}, call)
+	n, err := NewNode(Config{Address: "127.0.0.1:5001", SuccessorCount: 4, StorageRoot: t.TempDir()}, call)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -145,4 +145,75 @@ func TestStorageCommands(t *testing.T) {
 		return
 	}
 	t.Fatal("no filename owned by second node")
+}
+
+func TestStorageRejectsUnsafeFilenames(t *testing.T) {
+	n := storageTestNode(t, "safe-storage", filepath.Join(t.TempDir(), "node"), 73)
+	defer closeStorageNode(t, n)
+	for _, name := range []string{"", ".", "..", "../escape.txt", "/tmp/escape.txt", "nested/file.txt", `nested\\file.txt`, ".chord-tmp-user"} {
+		if err := n.storeFile(name, "must not be written"); err == nil {
+			t.Errorf("accepted unsafe filename %q", name)
+		}
+	}
+}
+
+func TestVersionedPrimaryRejectsZeroAndConflictingEqualVersion(t *testing.T) {
+	n := storageTestNode(t, "version-check", filepath.Join(t.TempDir(), "node"), 74)
+	defer closeStorageNode(t, n)
+	if err := n.storeFileWithVersion("version.txt", "first", 0); err == nil {
+		t.Fatal("accepted version zero")
+	}
+	if err := n.storeFileWithVersion("version.txt", "first", 900); err != nil {
+		t.Fatal(err)
+	}
+	if err := n.storeFileWithVersion("version.txt", "different", 900); err == nil {
+		t.Fatal("accepted conflicting content at the same version")
+	}
+}
+
+func TestReplicaRejectsEqualVersionConflict(t *testing.T) {
+	n := storageTestNode(t, "replica-conflict", filepath.Join(t.TempDir(), "node"), 75)
+	defer closeStorageNode(t, n)
+	owner := NodeRef{Address: "owner", ID: big.NewInt(76)}
+	if err := n.storeReplica("conflict.txt", ReplicaFile{Content: "first", Owner: owner, Version: 901}); err != nil {
+		t.Fatal(err)
+	}
+	if err := n.storeReplica("conflict.txt", ReplicaFile{Content: "different", Owner: owner, Version: 901}); err == nil {
+		t.Fatal("accepted conflicting replica content at the same version")
+	}
+}
+
+func TestStorageAllowsLegitimateTmpExtension(t *testing.T) {
+	root := filepath.Join(t.TempDir(), "node")
+	n := storageTestNode(t, "tmp-extension", root, 77)
+	if err := n.storeFile("notes.tmp", "real user file"); err != nil {
+		t.Fatal(err)
+	}
+	closeStorageNode(t, n)
+	recovered := storageTestNode(t, "tmp-extension", root, 77)
+	defer closeStorageNode(t, recovered)
+	if content, found := recovered.loadFile("notes.tmp"); !found || content != "real user file" {
+		t.Fatalf(".tmp file was not recovered: %q, found=%v", content, found)
+	}
+}
+
+func TestLegacyPlainPrimaryFileIsLoaded(t *testing.T) {
+	root := filepath.Join(t.TempDir(), "node")
+	primaryDir := filepath.Join(root, "primary")
+	if err := os.MkdirAll(primaryDir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	legacyPath := filepath.Join(primaryDir, "legacy.txt")
+	if err := os.WriteFile(legacyPath, []byte("old format content"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	n := storageTestNode(t, "legacy", root, 78)
+	defer closeStorageNode(t, n)
+	content, version, found := n.loadFileWithVersion("legacy.txt")
+	if !found || content != "old format content" || version == 0 {
+		t.Fatalf("legacy file not recovered: %q v%d found=%v", content, version, found)
+	}
+	if err := n.storeFile("legacy.txt", "upgraded format"); err != nil {
+		t.Fatal(err)
+	}
 }

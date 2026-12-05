@@ -43,20 +43,11 @@ func NewNode(cfg Config, rpcCall RPCFunc) (*Node, error) {
 	primaryDir := filepath.Join(storageDir, "primary")
 	replicaDir := filepath.Join(storageDir, "replicas")
 
-	info, err := os.Stat(primaryDir)
-	if err != nil {
-		return nil, fmt.Errorf("primary storage directory unavailable: %w", err)
+	if err := os.MkdirAll(primaryDir, 0700); err != nil {
+		return nil, fmt.Errorf("failed to create primary storage directory: %w", err)
 	}
-	if !info.IsDir() {
-		return nil, fmt.Errorf("primary storage path is not a directory")
-	}
-
-	info, err = os.Stat(replicaDir)
-	if err != nil {
-		return nil, fmt.Errorf("replica storage directory unavailable: %w", err)
-	}
-	if !info.IsDir() {
-		return nil, fmt.Errorf("replica storage path is not a directory")
+	if err := os.MkdirAll(replicaDir, 0700); err != nil {
+		return nil, fmt.Errorf("failed to create replica storage directory: %w", err)
 	}
 
 	primaryRoot, err := os.OpenRoot(primaryDir)
@@ -76,6 +67,8 @@ func NewNode(cfg Config, rpcCall RPCFunc) (*Node, error) {
 		Predecessor:       nil,
 		FingerTable:       make([]NodeRef, m+1),
 		Files:             make(map[string]string),
+		Versions:          make(map[string]uint64),
+		Replicas:          make(map[string]ReplicaFile),
 		StorageDir:        storageDir,
 		PrimaryStorageDir: primaryDir,
 		ReplicaStorageDir: replicaDir,
@@ -91,6 +84,12 @@ func NewNode(cfg Config, rpcCall RPCFunc) (*Node, error) {
 		node.PrimaryRoot.Close()
 		node.ReplicaRoot.Close()
 		return nil, fmt.Errorf("failed to recover primary storage: %w", err)
+	}
+	err = node.loadReplicasFromDisk()
+	if err != nil {
+		node.PrimaryRoot.Close()
+		node.ReplicaRoot.Close()
+		return nil, fmt.Errorf("failed to recover replica storage: %w", err)
 	}
 	return node, nil
 }

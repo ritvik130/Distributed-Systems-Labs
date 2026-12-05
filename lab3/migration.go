@@ -2,111 +2,71 @@ package main
 
 import "fmt"
 
-// Transfers files that are no longer owned by the local node.
+// migrateFiles transfers primary files that no longer belong to this node.
+// A transfer carries the original version; the source deletes only the exact
+// content/version snapshot acknowledged by the new owner.
 func (n *Node) migrateFiles() {
-	filesToTransfer := make(map[string]string)
-
 	n.mu.Lock()
-	predecessor := n.Predecessor
-
-	// Ownership cannot be determined without a predecessor.
-	if predecessor == nil {
+	if n.Predecessor == nil {
 		n.mu.Unlock()
 		return
 	}
-
-	n.filesMu.Lock()
-
-	// Collect files outside our current ownership interval.
-	for filename, content := range n.Files {
-		hashID := hashString(filename)
-
-		if !between(hashID, predecessor.ID, n.SelfRef.ID, true) {
-			filesToTransfer[filename] = content
-		}
-	}
-
-	n.filesMu.Unlock()
+	predecessor := *n.Predecessor
 	n.mu.Unlock()
 
-	if len(filesToTransfer) == 0 {
-		return
-	}
-
-	// Group files by their current owner.
-	transfers := make(map[string]map[string]string)
-
-	for filename, content := range filesToTransfer {
-		hashID := hashString(filename)
-
-		owner, err := n.Find(hashID)
-
+	snapshot := n.snapshotFiles()
+	transfers := make(map[string]map[string]StoredFile)
+	for filename, file := range snapshot {
+		if between(hashString(filename), predecessor.ID, n.SelfRef.ID, true) {
+			continue
+		}
+		owner, err := n.Find(hashString(filename))
 		if err != nil {
 			continue
 		}
-
-		// Routing may not have converged yet.
 		if owner.Address == n.SelfRef.Address {
 			continue
 		}
-
 		if transfers[owner.Address] == nil {
-			transfers[owner.Address] = make(map[string]string)
+			transfers[owner.Address] = make(map[string]StoredFile)
 		}
-
-		transfers[owner.Address][filename] = content
+		transfers[owner.Address][filename] = file
 	}
 
-	// Transfer each batch to its responsible node.
 	for address, files := range transfers {
+		// Abort if the ownership interval changed while routing the batch.
 		n.mu.Lock()
-		unchanged := n.Predecessor == predecessor
+		stillSameOwnerInterval := n.Predecessor != nil && sameNode(*n.Predecessor, predecessor)
 		n.mu.Unlock()
-
-		if !unchanged {
+		if !stillSameOwnerInterval {
 			return
 		}
 
-		args := TransferFilesArgs{Files: files}
-
-		var reply Ack
-
-		err := n.rpcCall(
-			address,
-			"Chord.TransferFiles",
-			args,
-			&reply,
-		)
-
-		if err != nil || !reply.OK {
-			fmt.Printf(
-				"file transfer to %s failed: err=%v, ack=%v\n",
-				address, err, reply.OK,
-			)
-
+		args := TransferFilesArgs{Files: make(map[string]string, len(files)), Versions: make(map[string]uint64, len(files))}
+		for filename, file := range files {
+			args.Files[filename] = file.Content
+			args.Versions[filename] = file.Version
+		}
+		var ack Ack
+		if n.rpcCall == nil {
+			continue
+		}
+		err := n.rpcCall(address, "Chord.TransferFiles", args, &ack)
+		if err != nil || !ack.OK {
+			fmt.Printf("file transfer to %s failed: err=%v, ack=%v\n", address, err, ack.OK)
 			continue
 		}
 
 		n.mu.Lock()
-
-		// Keep local files if ownership changed during the transfer.
-		if n.Predecessor != predecessor {
-			n.mu.Unlock()
+		stillSameOwnerInterval = n.Predecessor != nil && sameNode(*n.Predecessor, predecessor)
+		n.mu.Unlock()
+		if !stillSameOwnerInterval {
 			return
 		}
 
-		n.filesMu.Lock()
-
-		// Remove transferred files only if their content has not changed.
-		for filename, content := range files {
-			value, ok := n.Files[filename]
-
-			if ok && value == content {
-				delete(n.Files, filename)
-			}
+		if err := n.deleteFilesIfUnchanged(files); err != nil {
+			fmt.Printf("failed to delete migrated files: %v\n", err)
+			continue
 		}
-
-		n.filesMu.Unlock()
-		n.mu.Unlock()
 	}
 }

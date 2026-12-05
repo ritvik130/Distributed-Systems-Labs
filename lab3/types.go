@@ -72,3 +72,9 @@ type GetSuccessorsReply struct {
 type NotifyArgs struct {
 	Node NodeRef
 }
+
+type ReplicaFile struct {
+	Content string
+	Owner   NodeRef
+	Version uint64
+}
