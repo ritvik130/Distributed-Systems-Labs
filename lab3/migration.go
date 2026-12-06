@@ -7,14 +7,13 @@ import "fmt"
 // content/version snapshot acknowledged by the new owner.
 func (n *Node) migrateFiles() {
 	n.mu.Lock()
-	if n.Predecessor == nil {
+	predecessor := n.Predecessor
+	if predecessor == nil {
 		n.mu.Unlock()
 		return
 	}
-	predecessor := *n.Predecessor
-	n.mu.Unlock()
-
 	snapshot := n.snapshotFiles()
+	n.mu.Unlock()
 	transfers := make(map[string]map[string]StoredFile)
 	for filename, file := range snapshot {
 		if between(hashString(filename), predecessor.ID, n.SelfRef.ID, true) {
@@ -36,7 +35,7 @@ func (n *Node) migrateFiles() {
 	for address, files := range transfers {
 		// Abort if the ownership interval changed while routing the batch.
 		n.mu.Lock()
-		stillSameOwnerInterval := n.Predecessor != nil && sameNode(*n.Predecessor, predecessor)
+		stillSameOwnerInterval := n.Predecessor == predecessor
 		n.mu.Unlock()
 		if !stillSameOwnerInterval {
 			return
@@ -58,13 +57,13 @@ func (n *Node) migrateFiles() {
 		}
 
 		n.mu.Lock()
-		stillSameOwnerInterval = n.Predecessor != nil && sameNode(*n.Predecessor, predecessor)
-		n.mu.Unlock()
-		if !stillSameOwnerInterval {
+		if n.Predecessor != predecessor {
+			n.mu.Unlock()
 			return
 		}
-
-		if err := n.deleteFilesIfUnchanged(files); err != nil {
+		err = n.deleteFilesIfUnchanged(files)
+		n.mu.Unlock()
+		if err != nil {
 			fmt.Printf("failed to delete migrated files: %v\n", err)
 			continue
 		}

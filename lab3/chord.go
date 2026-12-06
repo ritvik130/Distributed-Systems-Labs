@@ -29,10 +29,10 @@ func NewNode(cfg Config, rpcCall RPCFunc) (*Node, error) {
 		Address: cfg.Address,
 		ID:      id,
 	}
-	// Use "files" as the default storage root if none is configured.
+	// Give each node its own default persistent directory.
 	storageDir := cfg.StorageRoot
 	if storageDir == "" {
-		storageDir = "files"
+		storageDir = filepath.Join("files", fmt.Sprintf("%040x", hashString(cfg.Address+"/"+id.Text(16))))
 	}
 
 	storageDir, err := filepath.Abs(storageDir)

@@ -364,3 +364,21 @@ func TestMigrationDestinationWriteDuringTransfer(t *testing.T) {
 	n.migrateFiles()
 	migrationTestFile(t, target, moving, "new value", true)
 }
+
+func TestMigrationEquivalentPredecessorReplacement(t *testing.T) {
+	n, target, moving, _ := migrationTestPair(t)
+	if err := n.storeFile(moving, "payload"); err != nil {
+		t.Fatal(err)
+	}
+	n.rpcCall = func(address, method string, request, reply any) error {
+		migrationTestDeliver(t, target, address, method, request, reply)
+		n.mu.Lock()
+		replacement := *n.Predecessor
+		n.Predecessor = &replacement
+		n.mu.Unlock()
+		return nil
+	}
+	n.migrateFiles()
+	migrationTestFile(t, n, moving, "payload", true)
+	migrationTestFile(t, target, moving, "payload", true)
+}

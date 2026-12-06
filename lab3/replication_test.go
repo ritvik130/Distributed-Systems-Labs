@@ -109,21 +109,15 @@ func TestReplicationSendsOwnerAndVersion(t *testing.T) {
 }
 
 func TestPromoteReplicaAfterOwnerFailure(t *testing.T) {
-	n := storageTestNode(t, "successor", filepath.Join(t.TempDir(), "successor"), 10)
-	failed := NodeRef{Address: "failed-owner", ID: big.NewInt(9)}
-	if err := n.storeReplica("owned.txt", ReplicaFile{Content: "recover me", Owner: failed, Version: 123456789}); err != nil {
-		t.Fatal(err)
-	}
-	n.create()
-	n.promoteReplicas(failed)
-	content, version, found := n.loadFileWithVersion("owned.txt")
-	if !found || content != "recover me" || version != 123456789 {
-		t.Fatalf("promotion result: %q v%d found=%v", content, version, found)
-	}
-	if _, found := n.loadReplica("owned.txt"); found {
-		t.Fatal("promoted replica was not removed")
-	}
-	closeStorageNode(t, n)
+	nodes, stops := robustTestRing(t)
+	name := robustTestOwnerName(t, nodes, 0, "promotion")
+	version := robustTestStore(t, nodes[0], name, "recover me")
+	stops[0]()
+	live := nodes[1:]
+	tcpTestRounds(live, 12)
+	robustTestRepair(live)
+	robustTestLookupAll(t, live, name, "recover me", version)
+	robustTestPlacement(t, live, name, "recover me", version)
 }
 
 func TestDeleteSnapshotDoesNotDeleteConcurrentWrite(t *testing.T) {
@@ -166,61 +160,39 @@ func TestReplicationOverTCP(t *testing.T) {
 }
 
 func TestPromotionChoosesNewestSurvivingReplica(t *testing.T) {
-	n := storageTestNode(t, "successor", filepath.Join(t.TempDir(), "successor"), 50)
-	failed := NodeRef{Address: "failed-owner", ID: big.NewInt(49)}
-	other := NodeRef{Address: "other-successor", ID: big.NewInt(60)}
-	n.mu.Lock()
-	n.Successors = []NodeRef{other}
-	n.mu.Unlock()
-	if err := n.storeReplica("latest.txt", ReplicaFile{Content: "version one", Owner: failed, Version: 100}); err != nil {
+	nodes, stops := robustTestRing(t)
+	name := robustTestOwnerName(t, nodes, 0, "newest-replica")
+	version := robustTestStore(t, nodes[0], name, "version one")
+	// Only one backup received a newer version before the owner failed.
+	if err := nodes[2].storeReplica(name, ReplicaFile{Owner: nodes[0].SelfRef, Content: "version two", Version: version + 1}); err != nil {
 		t.Fatal(err)
 	}
-	n.rpcCall = func(address, method string, request, reply any) error {
-		if address != other.Address {
-			t.Fatalf("unexpected target %s", address)
-		}
-		switch method {
-		case "Chord.GetReplicaFile":
-			*reply.(*GetReplicaFileReply) = GetReplicaFileReply{Found: true, Replica: ReplicaFile{Content: "version two", Owner: failed, Version: 200}}
-		case "Chord.PutReplicaFile":
-			args := request.(PutReplicaFileArgs)
-			if args.Replica.Content != "version two" || args.Replica.Version != 200 {
-				t.Fatalf("re-replicated stale value: %+v", args.Replica)
-			}
-			*reply.(*Ack) = Ack{OK: true}
-		default:
-			t.Fatalf("unexpected RPC method %s", method)
-		}
-		return nil
-	}
-	n.promoteReplicas(failed)
-	content, version, found := n.loadFileWithVersion("latest.txt")
-	if !found || content != "version two" || version != 200 {
-		t.Fatalf("promoted %q v%d found=%v", content, version, found)
-	}
-	closeStorageNode(t, n)
+	stops[0]()
+	live := nodes[1:]
+	tcpTestRounds(live, 12)
+	robustTestRepair(live)
+	robustTestLookupAll(t, live, name, "version two", version+1)
+	robustTestPlacement(t, live, name, "version two", version+1)
 }
 
 func TestReplicaIsPrunedWhenNodeLeavesOwnersSuccessorList(t *testing.T) {
-	backup := storageTestNode(t, "backup", filepath.Join(t.TempDir(), "backup"), 70)
-	owner := NodeRef{Address: "owner", ID: big.NewInt(60)}
-	if err := backup.storeReplica("old-placement.txt", ReplicaFile{
-		Content: "still available at owner", Owner: owner, Version: 500,
-	}); err != nil {
+	nodes, _ := robustTestRing(t)
+	name := robustTestOwnerName(t, nodes, 0, "old-placement")
+	version := robustTestStore(t, nodes[0], name, "still available at owner")
+	obsolete := nodes[4]
+	if err := obsolete.storeReplica(name, ReplicaFile{Owner: nodes[0].SelfRef, Content: "still available at owner", Version: version}); err != nil {
 		t.Fatal(err)
 	}
-	backup.rpcCall = func(address, method string, request, reply any) error {
-		if address != owner.Address || method != "Chord.GetSuccessors" {
-			t.Fatalf("unexpected RPC %s %s", method, address)
-		}
-		*reply.(*GetSuccessorsReply) = GetSuccessorsReply{Successors: []NodeRef{{Address: "new-backup", ID: big.NewInt(80)}}}
-		return nil
+	// Do not prune an old placement until its replacement is confirmed.
+	if err := nodes[1].deleteReplicaIfOwned(name, nodes[0].SelfRef, version); err != nil {
+		t.Fatal(err)
 	}
-	backup.repairStorage()
-	if _, found := backup.loadReplica("old-placement.txt"); found {
-		t.Fatal("replica was retained after this node left the owner's successor list")
+	obsolete.repairStorage()
+	if _, found := obsolete.loadReplica(name); !found {
+		t.Fatal("obsolete replica removed before replacement existed")
 	}
-	closeStorageNode(t, backup)
+	robustTestRepair(nodes)
+	robustTestPlacement(t, nodes, name, "still available at owner", version)
 }
 
 func TestReplicaIsKeptWhileOwnerIsUnavailable(t *testing.T) {

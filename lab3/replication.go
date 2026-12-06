@@ -5,6 +5,8 @@ import (
 	"strings"
 )
 
+const replicaCount = 3
+
 // replicaTargets returns distinct live-placement candidates from the current
 // successor list. The local node is never used as its own backup.
 func (n *Node) replicaTargets() []NodeRef {
@@ -17,11 +19,14 @@ func (n *Node) replicaTargets() []NodeRef {
 		}
 		seen[ref.Address] = true
 		targets = append(targets, ref)
+		if len(targets) == replicaCount {
+			break
+		}
 	}
 	return targets
 }
 
-// replicateFile copies a versioned primary to every distinct successor in the
+// replicateFile copies a versioned primary to up to three distinct successors in the
 // current successor list. A failed replica write is reported; the durable
 // primary remains available and replicateAll retries it periodically.
 func (n *Node) replicateFile(filename, content string, version uint64) error {
@@ -68,110 +73,119 @@ func (n *Node) replicateAll() {
 	}
 }
 
-// promoteReplicas promotes replicas belonging to a predecessor that has just
-// failed. The predecessor's keys become part of this node's responsibility.
-func (n *Node) promoteReplicas(failedOwner NodeRef) {
-	replicas := n.snapshotReplicas()
-	for filename, localReplica := range replicas {
-		if !sameNode(localReplica.Owner, failedOwner) {
-			continue
-		}
-
-		// Another successor may have received a newer write when this node's
-		// replica update failed. Read the other surviving copies before promotion.
-		latest := localReplica
-		conflict := false
-		for _, successor := range n.replicaTargets() {
-			if n.rpcCall == nil {
-				break
-			}
-			var reply GetReplicaFileReply
-			err := n.rpcCall(successor.Address, "Chord.GetReplicaFile", GetReplicaFileArgs{Filename: filename}, &reply)
-			if err != nil || !reply.Found || !sameNode(reply.Replica.Owner, failedOwner) {
-				continue
-			}
-			candidate := reply.Replica
-			if candidate.Version > latest.Version {
-				latest = candidate
-			} else if candidate.Version == latest.Version && candidate.Content != latest.Content {
-				conflict = true
-			}
-		}
-		if conflict {
-			fmt.Printf("cannot promote %s: conflicting replicas at version %d\n", filename, latest.Version)
-			continue
-		}
-
-		if err := n.storeFileWithVersion(filename, latest.Content, latest.Version); err != nil {
-			// A newer local primary, if present, must not be overwritten.
-			fmt.Printf("could not promote replica %s: %v\n", filename, err)
-			continue
-		}
-		if err := n.deleteReplicaIfOwned(filename, failedOwner, localReplica.Version); err != nil {
-			fmt.Printf("could not remove promoted replica %s: %v\n", filename, err)
-		}
-		primaryContent, primaryVersion, found := n.loadFileWithVersion(filename)
-		if found {
-			if err := n.replicateFile(filename, primaryContent, primaryVersion); err != nil {
-				fmt.Printf("could not restore redundancy for %s: %v\n", filename, err)
-			}
-		}
-	}
-}
-
-// repairStorage is a periodic anti-entropy pass. It refreshes replicas after
-// joins, successor changes, transient RPC failures, and node restarts.
+// repairStorage reconciles backups with the current Chord owner, not the
+// predecessor that happened to fail. Every surviving replica can initiate recovery.
 func (n *Node) repairStorage() {
-	n.replicateAll()
 	if n.rpcCall == nil {
 		return
 	}
-
-	// Reconcile each backup against its recorded primary. If that primary is
-	// reachable but no longer has the file, the file was migrated or deleted
-	// and this copy is obsolete. If the owner is unreachable, keep the replica:
-	// it may be the only surviving copy and predecessor failure detection will
-	// decide whether it should be promoted.
 	for filename, replica := range n.snapshotReplicas() {
-		// A backup is useful only while this node remains in the owner's
-		// successor list. Once topology changes, the owner will create a copy
-		// on its new successors and this old placement can be discarded.
-		var ownerSuccessors GetSuccessorsReply
-		if err := n.rpcCall(replica.Owner.Address, "Chord.GetSuccessors", Empty{}, &ownerSuccessors); err != nil {
-			continue // Keep the replica while its owner is unreachable.
-		}
-		stillTarget := false
-		for _, successor := range ownerSuccessors.Successors {
-			if sameNode(successor, n.SelfRef) {
-				stillTarget = true
-				break
-			}
-		}
-		if !stillTarget {
-			if err := n.deleteReplicaIfOwned(filename, replica.Owner, replica.Version); err != nil {
-				fmt.Printf("could not remove replica outside owner's successor list %s: %v\n", filename, err)
-			}
-			continue
-		}
+		n.repairReplica(filename, replica)
+	}
+	n.replicateAll()
+}
 
-		var primary GetFileReply
-		err := n.rpcCall(replica.Owner.Address, "Chord.GetFile", GetFileArgs{Filename: filename}, &primary)
+// repairReplica restores a missing or stale primary and removes obsolete copies
+// only after the current placement has been confirmed.
+func (n *Node) repairReplica(filename string, replica ReplicaFile) {
+	key := hashString(filename)
+	owner, err := n.Find(key)
+	if err != nil || owner.ID == nil || owner.Address == "" {
+		return
+	}
+
+	if sameNode(owner, n.SelfRef) {
+		// Check the local ownership interval again before promoting.
+		n.mu.Lock()
+		owns := n.Predecessor != nil && between(key, n.Predecessor.ID, n.SelfRef.ID, true)
+		if n.Predecessor == nil && len(n.Successors) > 0 {
+			owns = sameNode(n.Successors[0], n.SelfRef)
+		}
+		if !owns {
+			n.mu.Unlock()
+			return
+		}
+		err = n.storeFileWithVersion(filename, replica.Content, replica.Version)
+		n.mu.Unlock()
 		if err != nil {
+			fmt.Printf("could not promote %s: %v\n", filename, err)
+			return
+		}
+		content, version, found := n.loadFileWithVersion(filename)
+		if found && n.replicateFile(filename, content, version) == nil {
+			n.pruneReplica(filename, replica)
+		}
+		return
+	}
+
+	// The current owner may not have had a local backup when the old owner died.
+	var primary GetFileReply
+	if err := n.rpcCall(owner.Address, "Chord.GetFile", GetFileArgs{Filename: filename}, &primary); err != nil {
+		return
+	}
+	if !primary.Found || primary.Version < replica.Version {
+		args := TransferFilesArgs{
+			Files:    map[string]string{filename: replica.Content},
+			Versions: map[string]uint64{filename: replica.Version},
+		}
+		var ack Ack
+		if err := n.rpcCall(owner.Address, "Chord.TransferFiles", args, &ack); err != nil || !ack.OK {
+			return // Keep the backup and retry in the next pass.
+		}
+		if err := n.rpcCall(owner.Address, "Chord.GetFile", GetFileArgs{Filename: filename}, &primary); err != nil {
+			return
+		}
+	}
+	if !primary.Found || primary.Version < replica.Version ||
+		(primary.Version == replica.Version && primary.Content != replica.Content) {
+		return
+	}
+
+	// Determine whether this node still belongs to the current replica set.
+	var successors GetSuccessorsReply
+	if err := n.rpcCall(owner.Address, "Chord.GetSuccessors", Empty{}, &successors); err != nil {
+		return
+	}
+	seen := map[string]bool{owner.Address: true}
+	var targets []NodeRef
+	for _, target := range successors.Successors {
+		if target.ID == nil || target.Address == "" || seen[target.Address] {
 			continue
 		}
-		if !primary.Found {
-			if err := n.deleteReplicaIfOwned(filename, replica.Owner, replica.Version); err != nil {
-				fmt.Printf("could not prune obsolete replica %s: %v\n", filename, err)
-			}
-			continue
+		seen[target.Address] = true
+		targets = append(targets, target)
+		if len(targets) == replicaCount {
+			break
 		}
-		if primary.Version > replica.Version {
-			updated := ReplicaFile{Content: primary.Content, Owner: replica.Owner, Version: primary.Version}
+	}
+	for _, target := range targets {
+		if sameNode(target, n.SelfRef) {
+			updated := ReplicaFile{Owner: owner, Content: primary.Content, Version: primary.Version}
 			if err := n.storeReplica(filename, updated); err != nil {
 				fmt.Printf("could not refresh replica %s: %v\n", filename, err)
 			}
-		} else if primary.Version == replica.Version && primary.Content != replica.Content {
-			fmt.Printf("replica consistency conflict for %s at version %d\n", filename, replica.Version)
+			return
 		}
+	}
+
+	// Do not discard an old backup until all advertised replacement copies exist.
+	// An incomplete successor list may mean the ring is still stabilizing.
+	if len(targets) == 0 {
+		return
+	}
+	for _, target := range targets {
+		var reply GetReplicaFileReply
+		err := n.rpcCall(target.Address, "Chord.GetReplicaFile", GetReplicaFileArgs{Filename: filename}, &reply)
+		if err != nil || !reply.Found || !sameNode(reply.Replica.Owner, owner) ||
+			reply.Replica.Version != primary.Version || reply.Replica.Content != primary.Content {
+			return
+		}
+	}
+	n.pruneReplica(filename, replica)
+}
+
+func (n *Node) pruneReplica(filename string, replica ReplicaFile) {
+	if err := n.deleteReplicaIfOwned(filename, replica.Owner, replica.Version); err != nil {
+		fmt.Printf("could not remove replica %s: %v\n", filename, err)
 	}
 }

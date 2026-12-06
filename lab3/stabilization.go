@@ -206,32 +206,21 @@ func (n *Node) fixFingers() {
 // Checks whether the current predecessor is still reachable.
 func (n *Node) checkPredecessor() {
 	n.mu.Lock()
-	if n.Predecessor == nil {
-		n.mu.Unlock()
-		return
-	}
-	predecessor := *n.Predecessor
+	predecessor := n.Predecessor
 	n.mu.Unlock()
 
-	if n.rpcCall == nil {
+	if predecessor == nil || n.rpcCall == nil {
 		return
 	}
+
 	var ack Ack
 	err := n.rpcCall(predecessor.Address, "Chord.Ping", Empty{}, &ack)
-	if err == nil && ack.OK {
-		return
-	}
-
-	n.mu.Lock()
-	failed := n.Predecessor != nil && sameNode(*n.Predecessor, predecessor)
-	if failed {
-		n.Predecessor = nil
-	}
-	n.mu.Unlock()
-
-	// Replicas of the failed predecessor are now candidates for promotion.
-	if failed {
-		n.promoteReplicas(predecessor)
+	if err != nil || !ack.OK {
+		n.mu.Lock()
+		if n.Predecessor == predecessor {
+			n.Predecessor = nil
+		}
+		n.mu.Unlock()
 	}
 }
 
@@ -245,7 +234,7 @@ func runPeriodic(interval time.Duration, task func()) {
 	}
 }
 
-// Starts the four independent Chord maintenance goroutines.
+// Starts the five independent maintenance goroutines.
 func (n *Node) startMaintenance() {
 	go runPeriodic(n.Config.StabilizeInterval, n.stabilize)
 	go runPeriodic(n.Config.FixFingersInterval, n.fixFingers)

@@ -40,6 +40,16 @@ func printState(node *Node) {
 		fmt.Printf("  %s (key %x)\n", name, hashString(name))
 	}
 
+	fmt.Println("Replicas:")
+
+	replicas := node.snapshotReplicas()
+
+	for filename, replica := range replicas {
+		fmt.Printf("  %s (key %x)\n", filename, hashString(filename))
+		fmt.Printf("    Primary owner: %s\n", nodeInfo(replica.Owner))
+		fmt.Printf("    Version: %d\n", replica.Version)
+	}
+
 	fmt.Println("Successors:")
 	for i, successor := range successors {
 		fmt.Printf("  %d: %s\n", i+1, nodeInfo(successor))
