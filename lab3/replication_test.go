@@ -132,7 +132,7 @@ func TestDeleteSnapshotDoesNotDeleteConcurrentWrite(t *testing.T) {
 	if err := n.deleteFilesIfUnchanged(snapshot); err != nil {
 		t.Fatal(err)
 	}
-	content, found := n.loadFile("race.txt")
+	content, _, found := n.loadFileWithVersion("race.txt")
 	if !found || content != "new" {
 		t.Fatalf("concurrent write lost: %q found=%v", content, found)
 	}

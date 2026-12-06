@@ -51,7 +51,7 @@ func migrationTestPair(t *testing.T) (*Node, *Node, string, string) {
 // Checks local storage using the same mutex-protected accessor as production.
 func migrationTestFile(t *testing.T, n *Node, name, want string, exists bool) {
 	t.Helper()
-	got, found := n.loadFile(name)
+	got, _, found := n.loadFileWithVersion(name)
 	if found != exists || (exists && got != want) {
 		t.Fatalf("node %s file %q: got (%q, %v), want (%q, %v)", n.SelfRef.Address, name, got, found, want, exists)
 	}

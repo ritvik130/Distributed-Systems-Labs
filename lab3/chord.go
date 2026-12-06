@@ -2,40 +2,38 @@ package main
 
 import (
 	"fmt"
-	"math/big"
 	"os"
 	"path/filepath"
+	"strings"
 )
 
 // Initializes a node with its identifier, configuration and local state.
 func NewNode(cfg Config, rpcCall RPCFunc) (*Node, error) {
-	var id *big.Int
-
-	if cfg.IDOverride == "" {
-		id = hashString(cfg.Address)
-	} else {
-		var ok bool
-		id, ok = new(big.Int).SetString(cfg.IDOverride, 16)
-		if !ok {
-			return nil, fmt.Errorf("invalid ID override")
-		}
+	id, err := parseIDOverride(cfg.IDOverride)
+	if err != nil {
+		return nil, err
 	}
 
-	if id.Sign() < 0 || id.Cmp(hashMod) >= 0 {
-		return nil, fmt.Errorf("ID out of bounds")
+	if id == nil {
+		id = hashString(cfg.Address)
 	}
 
 	selfRef := NodeRef{
 		Address: cfg.Address,
 		ID:      id,
 	}
+
 	// Give each node its own default persistent directory.
 	storageDir := cfg.StorageRoot
+
 	if storageDir == "" {
-		storageDir = filepath.Join("files", fmt.Sprintf("%040x", hashString(cfg.Address+"/"+id.Text(16))))
+		storageDir = filepath.Join(
+			"files",
+			strings.ReplaceAll(cfg.Address, ":", "_")+"_"+id.Text(16),
+		)
 	}
 
-	storageDir, err := filepath.Abs(storageDir)
+	storageDir, err = filepath.Abs(storageDir)
 	if err != nil {
 		return nil, fmt.Errorf("failed to resolve storage directory: %w", err)
 	}
@@ -66,8 +64,7 @@ func NewNode(cfg Config, rpcCall RPCFunc) (*Node, error) {
 		Successors:        make([]NodeRef, 0, cfg.SuccessorCount),
 		Predecessor:       nil,
 		FingerTable:       make([]NodeRef, m+1),
-		Files:             make(map[string]string),
-		Versions:          make(map[string]uint64),
+		Files:             make(map[string]StoredFile),
 		Replicas:          make(map[string]ReplicaFile),
 		StorageDir:        storageDir,
 		PrimaryStorageDir: primaryDir,

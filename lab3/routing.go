@@ -5,17 +5,6 @@ import (
 	"math/big"
 )
 
-// Returns the best preceding node or falls back to the immediate successor.
-func (n *Node) closestPrecedingNode(id *big.Int) NodeRef {
-	candidates := n.routingCandidates(id)
-
-	if len(candidates) > 0 {
-		return candidates[0]
-	}
-
-	return n.Successors[0]
-}
-
 // Collects possible routing hops from the finger table and successor list.
 func (n *Node) routingCandidates(id *big.Int) []NodeRef {
 	var candidates []NodeRef
@@ -153,9 +142,12 @@ func (n *Node) Find(id *big.Int) (NodeRef, error) {
 // Joins an existing ring through a bootstrap node.
 func (n *Node) join(bootstrapAddress string) error {
 	successor, err := n.find(n.SelfRef.ID, bootstrapAddress)
-
 	if err != nil {
 		return err
+	}
+
+	if successor.ID.Cmp(n.SelfRef.ID) == 0 {
+		return fmt.Errorf("node ID already exists in the ring")
 	}
 
 	n.mu.Lock()

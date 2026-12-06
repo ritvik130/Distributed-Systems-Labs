@@ -76,22 +76,38 @@ func assertRoutingRef(t *testing.T, got, want NodeRef) {
 	}
 }
 
-func TestClosestPrecedingNode(t *testing.T) {
+func TestRoutingCandidates(t *testing.T) {
 	nodes, _, _ := newRoutingTestRing(t)
 	tests := []struct{ from, key, want int }{
 		{4, 50, 45},
 		{4, 30, 21},
 		{4, 21, 12},
-		{4, 10, 12}, // No preceding finger: fall back to successor.
+		{4, 10, -1}, // No preceding candidate; findSuccessor handles the direct successor.
 		{56, 9, 4},  // Wraparound.
 	}
 	for _, tt := range tests {
 		t.Run(fmt.Sprintf("N%d_key_%d", tt.from, tt.key), func(t *testing.T) {
 			n := nodes[tt.from]
 			n.mu.Lock()
-			got := n.closestPrecedingNode(big.NewInt(int64(tt.key)))
+			got := n.routingCandidates(big.NewInt(int64(tt.key)))
 			n.mu.Unlock()
-			assertRoutingRef(t, got, nodes[tt.want].SelfRef)
+			if tt.want == -1 {
+				if len(got) != 0 {
+					t.Fatalf("expected no preceding candidates, got %v", got)
+				}
+				return
+			}
+			if len(got) == 0 {
+				t.Fatal("no routing candidates")
+			}
+			assertRoutingRef(t, got[0], nodes[tt.want].SelfRef)
+			seen := make(map[string]bool)
+			for _, candidate := range got {
+				if seen[candidate.Address] {
+					t.Fatalf("duplicate candidate: %v", candidate)
+				}
+				seen[candidate.Address] = true
+			}
 		})
 	}
 }
@@ -259,5 +275,34 @@ func TestJoinUnavailableBootstrap(t *testing.T) {
 		if finger.ID != nil || finger.Address != "" {
 			t.Fatalf("failed join changed finger %d", i)
 		}
+	}
+}
+
+func TestJoinRejectsDuplicateID(t *testing.T) {
+	existing, _ := tcpTestNode(t, big.NewInt(20), nil, "")
+
+	n, err := NewNode(Config{
+		Address:        "127.0.0.1:9999",
+		IDOverride:     "14",
+		SuccessorCount: 4,
+		StorageRoot:    t.TempDir(),
+	}, call)
+
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer closeStorageNode(t, n)
+
+	err = n.join(existing.SelfRef.Address)
+	if err == nil {
+		t.Fatal("join accepted a duplicate node ID")
+	}
+
+	if err.Error() != "node ID already exists in the ring" {
+		t.Fatalf("unexpected error: %v", err)
+	}
+
+	if len(n.Successors) != 0 {
+		t.Fatal("failed join modified successor list")
 	}
 }

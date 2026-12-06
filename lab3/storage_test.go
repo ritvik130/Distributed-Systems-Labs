@@ -16,16 +16,16 @@ func TestStorageLocal(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, found := n.loadFile("missing"); found {
+	if _, _, found := n.loadFileWithVersion("missing"); found {
 		t.Fatal("missing file reported present")
 	}
 	n.storeFile("z.txt", "first")
 	n.storeFile("a.txt", "")
 	n.storeFile("z.txt", "updated")
-	if content, found := n.loadFile("z.txt"); !found || content != "updated" {
+	if content, _, found := n.loadFileWithVersion("z.txt"); !found || content != "updated" {
 		t.Fatalf("got %q, %v", content, found)
 	}
-	if content, found := n.loadFile("a.txt"); !found || content != "" {
+	if content, _, found := n.loadFileWithVersion("a.txt"); !found || content != "" {
 		t.Fatalf("empty file: %q, %v", content, found)
 	}
 	names := n.fileNames()
@@ -65,7 +65,7 @@ func TestStorageTCP(t *testing.T) {
 		t.Fatal(err)
 	}
 	for name, want := range map[string]string{"a.txt": "A", "b.txt": "B"} {
-		if got, ok := n.loadFile(name); !ok || got != want {
+		if got, _, ok := n.loadFileWithVersion(name); !ok || got != want {
 			t.Fatalf("%s: %q, %v", name, got, ok)
 		}
 	}
@@ -109,7 +109,7 @@ func TestStorageCommands(t *testing.T) {
 		t.Fatal(err)
 	}
 	storeFileCommand(n, path)
-	if content, found := n.loadFile("local.txt"); !found || content != "local content" {
+	if content, _, found := n.loadFileWithVersion("local.txt"); !found || content != "local content" {
 		t.Fatalf("%q, %v", content, found)
 	}
 	lookupCommand(n, "local.txt")
@@ -135,10 +135,10 @@ func TestStorageCommands(t *testing.T) {
 			t.Fatal(err)
 		}
 		storeFileCommand(n, path)
-		if content, found := other.loadFile(filename); !found || content != "remote content" {
+		if content, _, found := other.loadFileWithVersion(filename); !found || content != "remote content" {
 			t.Fatalf("remote: %q, %v", content, found)
 		}
-		if _, found := n.loadFile(filename); found {
+		if _, _, found := n.loadFileWithVersion(filename); found {
 			t.Fatal("non-owner stored remote file")
 		}
 		lookupCommand(n, filename)
@@ -192,28 +192,32 @@ func TestStorageAllowsLegitimateTmpExtension(t *testing.T) {
 	closeStorageNode(t, n)
 	recovered := storageTestNode(t, "tmp-extension", root, 77)
 	defer closeStorageNode(t, recovered)
-	if content, found := recovered.loadFile("notes.tmp"); !found || content != "real user file" {
+	if content, _, found := recovered.loadFileWithVersion("notes.tmp"); !found || content != "real user file" {
 		t.Fatalf(".tmp file was not recovered: %q, found=%v", content, found)
 	}
 }
 
-func TestLegacyPlainPrimaryFileIsLoaded(t *testing.T) {
+func TestJSONPrimaryFileIsLoaded(t *testing.T) {
 	root := filepath.Join(t.TempDir(), "node")
 	primaryDir := filepath.Join(root, "primary")
+
 	if err := os.MkdirAll(primaryDir, 0700); err != nil {
 		t.Fatal(err)
 	}
-	legacyPath := filepath.Join(primaryDir, "legacy.txt")
-	if err := os.WriteFile(legacyPath, []byte("old format content"), 0600); err != nil {
+
+	path := filepath.Join(primaryDir, "hello.txt")
+	data := []byte(`{"content":"Hello","version":100}`)
+
+	if err := os.WriteFile(path, data, 0600); err != nil {
 		t.Fatal(err)
 	}
-	n := storageTestNode(t, "legacy", root, 78)
+
+	n := storageTestNode(t, "json", root, 78)
 	defer closeStorageNode(t, n)
-	content, version, found := n.loadFileWithVersion("legacy.txt")
-	if !found || content != "old format content" || version == 0 {
-		t.Fatalf("legacy file not recovered: %q v%d found=%v", content, version, found)
-	}
-	if err := n.storeFile("legacy.txt", "upgraded format"); err != nil {
-		t.Fatal(err)
+
+	content, version, found := n.loadFileWithVersion("hello.txt")
+
+	if !found || content != "Hello" || version != 100 {
+		t.Fatalf("file not recovered: %q v%d found=%v", content, version, found)
 	}
 }

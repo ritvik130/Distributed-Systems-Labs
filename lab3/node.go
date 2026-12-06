@@ -12,8 +12,7 @@ type Node struct {
 	Predecessor *NodeRef
 	FingerTable []NodeRef
 
-	Files    map[string]string
-	Versions map[string]uint64
+	Files    map[string]StoredFile
 	Replicas map[string]ReplicaFile
 
 	StorageDir        string

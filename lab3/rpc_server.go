@@ -20,8 +20,13 @@ func rpcServer(listener net.Listener, node *Node) {
 	for {
 		conn, err := listener.Accept()
 		if err != nil {
+			if errors.Is(err, net.ErrClosed) {
+				return
+			}
+
 			fmt.Println("accept error:", err)
-			return
+			time.Sleep(100 * time.Millisecond)
+			continue
 		}
 
 		go handleConnection(conn, node)
@@ -52,6 +57,8 @@ func handleConnection(conn net.Conn, node *Node) {
 // Dispatches a decoded request to the corresponding RPC handler.
 func dispatch(request Request, node *Node) (resp Response) {
 
+	// Recover from panics during request handling so a single bad RPC does not
+	// crash the process
 	defer func() {
 		if r := recover(); r != nil {
 			fmt.Println("panic while handling", request.Method, ":", r)
@@ -120,13 +127,6 @@ func dispatch(request Request, node *Node) (resp Response) {
 			return fail("invalid GetReplicaFile request")
 		}
 		return respond(handleGetReplicaFile(node, args))
-
-	case "Chord.TransferReplicaFiles":
-		var args TransferReplicaFilesArgs
-		if err := json.Unmarshal(request.Payload, &args); err != nil {
-			return fail("invalid TransferReplicaFiles request")
-		}
-		return respond(handleTransferReplicaFiles(node, args))
 
 	default:
 		return fail("Unknown RPC method: " + request.Method)
@@ -249,19 +249,4 @@ func handleGetReplicaFile(node *Node, args GetReplicaFileArgs) (GetReplicaFileRe
 
 	replica, found := node.loadReplica(args.Filename)
 	return GetReplicaFileReply{Found: found, Replica: replica}, nil
-}
-
-// Stores a batch of incoming replicas.
-func handleTransferReplicaFiles(node *Node, args TransferReplicaFilesArgs) (Ack, error) {
-	for filename, replica := range args.Files {
-		if err := node.storeReplica(filename, replica); err != nil {
-			return Ack{OK: false}, fmt.Errorf(
-				"TransferReplicaFiles: failed to store %s: %w",
-				filename,
-				err,
-			)
-		}
-	}
-
-	return Ack{OK: true}, nil
 }

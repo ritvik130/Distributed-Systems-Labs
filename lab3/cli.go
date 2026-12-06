@@ -37,8 +37,7 @@ func parseIDOverride(text string) (*big.Int, error) {
 		return nil, errors.New("-i must not be negative")
 	}
 
-	limit := new(big.Int).Lsh(big.NewInt(1), m)
-	if id.Cmp(limit) >= 0 {
+	if id.Cmp(hashMod) >= 0 {
 		return nil, fmt.Errorf("-i must be smaller than 2^%d", m)
 	}
 
