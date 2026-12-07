@@ -13,7 +13,7 @@ func TestRoutingPerformance(t *testing.T) {
 	const runs = 10
 	const lookups = 100
 
-	for _, size := range []int{8, 16, 32} {
+	for _, size := range []int{8, 16, 32, 64, 128, 256, 512, 1024} {
 		t.Run(fmt.Sprintf("nodes_%d", size), func(t *testing.T) {
 			var rpcCount, ringRPCCount atomic.Int64
 
@@ -65,7 +65,7 @@ func TestRoutingPerformance(t *testing.T) {
 			// Warm up the routing tables before measuring lookups.
 			for i := 0; i < m; i++ {
 				for _, n := range nodes {
-					n.refreshBuckets() // On main, use n.fixFingers() instead.
+					n.refreshBuckets() // On main, use n.refreshBuckets() instead.
 				}
 			}
 
