@@ -5,143 +5,58 @@ import (
 	"math/big"
 )
 
-// Collects possible routing hops from the finger table and successor list.
-func (n *Node) routingCandidates(id *big.Int) []NodeRef {
-	var candidates []NodeRef
-	seen := make(map[string]bool)
-
-	// Avoid adding the same node more than once.
-	add := func(ref NodeRef) {
-		if !seen[ref.Address] {
-			candidates = append(candidates, ref)
-			seen[ref.Address] = true
-		}
+// Finds the node responsible for the requested ID.
+func (n *Node) Find(target *big.Int) (NodeRef, error) {
+	if target == nil || target.Sign() < 0 || target.BitLen() > m {
+		return NodeRef{}, fmt.Errorf("invalid target ID")
 	}
 
-	// Prefer shortcuts from the finger table.
-	for i := m; i > 0; i-- {
-		ref := n.FingerTable[i]
-
-		if ref.ID != nil &&
-			between(ref.ID, n.SelfRef.ID, id, false) {
-			add(ref)
-		}
+	if target.Cmp(n.SelfRef.ID) == 0 {
+		return n.SelfRef, nil
 	}
 
-	// Include successors as alternative routing hops.
-	for _, ref := range n.Successors {
-		if ref.ID != nil &&
-			between(ref.ID, n.SelfRef.ID, id, false) {
-			add(ref)
-		}
+	predecessor := n.getPredecessor()
+
+	if predecessor.HasPredecessor &&
+		predecessor.Node.ID != nil &&
+		between(target, predecessor.Node.ID, n.SelfRef.ID, true) {
+		return n.SelfRef, nil
 	}
 
-	return candidates
-}
-
-// Returns the owner of the ID or suggests nodes to continue the lookup.
-func (n *Node) findSuccessor(id *big.Int) (FindSuccessorReply, error) {
-	n.mu.Lock()
-	defer n.mu.Unlock()
-
-	reply := FindSuccessorReply{}
-
-	if len(n.Successors) == 0 {
-		return reply, fmt.Errorf("no successors available")
+	closest, err := n.kademliaLookup(target)
+	if err != nil {
+		return NodeRef{}, err
 	}
 
-	successor := n.Successors[0]
-
-	if id == nil || successor.ID == nil {
-		return reply, fmt.Errorf("invalid ID")
-	}
-
-	// Check if the immediate successor owns the requested ID.
-	if between(id, n.SelfRef.ID, successor.ID, true) {
-		reply.Found = true
-		reply.Node = successor
-
-		return reply, nil
-	}
-
-	// Return the preferred hop and its alternatives.
-	candidates := n.routingCandidates(id)
-
-	if len(candidates) == 0 {
-		reply.Node = successor
-	} else {
-		reply.Node = candidates[0]
-		reply.Candidates = candidates[1:]
-	}
-
-	return reply, nil
-}
-
-// Performs an iterative lookup starting from the given address.
-func (n *Node) find(id *big.Int, startAddress string) (NodeRef, error) {
-	pending := []string{startAddress}
-	visited := make(map[string]bool)
-
-	args := FindSuccessorArgs{ID: id}
-
-	for steps := 0; len(pending) > 0 && steps < m; {
-		address := pending[0]
-		pending = pending[1:]
-
-		// Avoid routing loops and repeated attempts.
-		if visited[address] {
-			continue
-		}
-
-		visited[address] = true
-		steps++
-
-		var reply FindSuccessorReply
-		var err error
-
-		// Use a local call when querying our own node.
-		if address == n.SelfRef.Address {
-			reply, err = n.findSuccessor(id)
-		} else {
-			err = n.rpcCall(
-				address,
-				"Chord.FindSuccessor",
-				args,
-				&reply,
-			)
-		}
-
-		// Try another candidate if the current node is unreachable.
-		if err != nil {
-			continue
-		}
-
-		if reply.Found {
-			return reply.Node, nil
-		}
-
-		// Collect the next hop and its alternatives.
-		next := []string{reply.Node.Address}
-
-		for _, ref := range reply.Candidates {
-			next = append(next, ref.Address)
-		}
-
-		// Prioritize new routing information while keeping older alternatives.
-		pending = append(next, pending...)
-	}
-
-	return NodeRef{}, fmt.Errorf("lookup failed: no available route")
-}
-
-// Starts a lookup from the local node.
-func (n *Node) Find(id *big.Int) (NodeRef, error) {
-	return n.find(id, n.SelfRef.Address)
+	return n.ringOwner(target, closest)
 }
 
 // Joins an existing ring through a bootstrap node.
 func (n *Node) join(bootstrapAddress string) error {
-	successor, err := n.find(n.SelfRef.ID, bootstrapAddress)
+	args := FindNodeArgs{
+		Target: n.SelfRef.ID,
+		Sender: n.SelfRef,
+	}
+
+	var reply FindNodeReply
+
+	err := n.rpcCall(
+		bootstrapAddress,
+		"Kademlia.FindNode",
+		args,
+		&reply,
+	)
+
+	if err != nil {
+		return err
+	}
+
+	if reply.Node.ID == nil || reply.Node.Address == "" ||
+		reply.Node.ID.Sign() < 0 || reply.Node.ID.BitLen() > m {
+		return fmt.Errorf("invalid bootstrap node")
+	}
+
+	successor, err := n.ringOwner(n.SelfRef.ID, reply.Node)
 	if err != nil {
 		return err
 	}
@@ -151,14 +66,11 @@ func (n *Node) join(bootstrapAddress string) error {
 	}
 
 	n.mu.Lock()
-	defer n.mu.Unlock()
-
 	n.Successors = append(n.Successors, successor)
+	n.mu.Unlock()
 
-	// Initialize fingers until periodic maintenance updates them.
-	for i := 1; i <= m; i++ {
-		n.FingerTable[i] = successor
-	}
+	n.rememberContact(reply.Node)
+	n.rememberContact(successor)
 
 	return nil
 }

@@ -48,17 +48,6 @@ type Ack struct {
 	OK bool
 }
 
-type FindSuccessorArgs struct {
-	ID *big.Int
-}
-
-// Contains the owner when Found is true, or routing candidates otherwise.
-type FindSuccessorReply struct {
-	Found      bool
-	Node       NodeRef
-	Candidates []NodeRef
-}
-
 // HasPredecessor is false when the predecessor is unknown.
 type GetPredecessorReply struct {
 	HasPredecessor bool
@@ -71,4 +60,20 @@ type GetSuccessorsReply struct {
 
 type NotifyArgs struct {
 	Node NodeRef
+}
+
+type FindNodeArgs struct {
+	Target *big.Int
+	Sender NodeRef
+}
+
+type FindNodeReply struct {
+	Node     NodeRef
+	Contacts []NodeRef
+}
+
+type lookupResult struct {
+	contact NodeRef
+	reply   FindNodeReply
+	err     error
 }

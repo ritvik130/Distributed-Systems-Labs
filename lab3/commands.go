@@ -63,7 +63,12 @@ func printState(node *Node) {
 	self := node.SelfRef
 	predecessor := node.Predecessor
 	successors := slices.Clone(node.Successors)
-	fingers := slices.Clone(node.FingerTable)
+
+	var buckets [m][]NodeRef
+
+	for i, bucket := range node.KBuckets {
+		buckets[i] = slices.Clone(bucket)
+	}
 
 	node.mu.Unlock()
 
@@ -94,24 +99,18 @@ func printState(node *Node) {
 		fmt.Printf("  %d: %s\n", i+1, nodeInfo(successor))
 	}
 
-	fmt.Println("Fingers:")
+	fmt.Println("K-buckets:")
 
-	var previous NodeRef
-
-	for i := 1; i < len(fingers); i++ {
-		finger := fingers[i]
-
-		if finger.ID == nil {
+	for i, bucket := range buckets {
+		if len(bucket) == 0 {
 			continue
 		}
 
-		// Skip consecutive finger entries that point to the same node.
-		if sameNode(previous, finger) {
-			continue
-		}
+		fmt.Printf("  Bucket %d (%d contacts):\n", i, len(bucket))
 
-		fmt.Printf("  %d: %s\n", i, nodeInfo(finger))
-		previous = finger
+		for _, ref := range bucket {
+			fmt.Printf("    %s\n", nodeInfo(ref))
+		}
 	}
 }
 

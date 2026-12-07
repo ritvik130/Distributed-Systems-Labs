@@ -46,14 +46,9 @@ func TestNewNode(t *testing.T) {
 		t.Error("predecessor must be nil")
 	}
 
-	if len(n.FingerTable) != m+1 {
-		t.Fatalf("finger table length = %d, want %d",
-			len(n.FingerTable), m+1)
-	}
-
-	for i, finger := range n.FingerTable {
-		if finger.ID != nil || finger.Address != "" {
-			t.Errorf("finger %d must be empty", i)
+	for i, bucket := range n.KBuckets {
+		if len(bucket) != 0 {
+			t.Errorf("bucket %d must be empty", i)
 		}
 	}
 
@@ -61,8 +56,8 @@ func TestNewNode(t *testing.T) {
 		t.Error("files must be an initialized empty map")
 	}
 
-	if n.nextFinger != 0 {
-		t.Error("nextFinger must be zero")
+	if n.nextBucket != 0 {
+		t.Error("nextBucket must be zero")
 	}
 
 	if n.rpcCall == nil {
@@ -162,27 +157,10 @@ func TestCreate(t *testing.T) {
 		}
 	}
 
-	if len(n.FingerTable) != m+1 {
-		t.Fatal("incorrect finger table length")
-	}
-
-	if n.FingerTable[0].ID != nil ||
-		n.FingerTable[0].Address != "" {
-		t.Error("finger 0 must remain unused")
-	}
-
-	for i := 1; i <= m; i++ {
-		finger := n.FingerTable[i]
-
-		if finger.ID == nil ||
-			finger.ID.Cmp(n.SelfRef.ID) != 0 ||
-			finger.Address != n.SelfRef.Address {
-			t.Errorf("finger %d must point to self", i)
+	for i, bucket := range n.KBuckets {
+		if len(bucket) != 0 {
+			t.Errorf("bucket %d must be empty", i)
 		}
-	}
-
-	if n.nextFinger != 0 {
-		t.Error("nextFinger must remain zero")
 	}
 
 	if n.Files == nil || len(n.Files) != 0 {

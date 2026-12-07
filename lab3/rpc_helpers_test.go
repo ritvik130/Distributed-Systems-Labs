@@ -2,7 +2,6 @@ package main
 
 import (
 	"errors"
-	"math/big"
 )
 
 // Checks whether a remote node responds to Ping.
@@ -41,13 +40,6 @@ func notify(address string, node NodeRef) error {
 		return errors.New("notify: negative ack")
 	}
 	return nil
-}
-
-// Requests a routing step from a remote node.
-func findSuccessor(address string, id *big.Int) (FindSuccessorReply, error) {
-	var reply FindSuccessorReply
-	err := call(address, "Chord.FindSuccessor", FindSuccessorArgs{ID: id}, &reply)
-	return reply, err
 }
 
 // Stores a file on a remote node.

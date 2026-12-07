@@ -96,11 +96,16 @@ func TestTCPRPCMethods(t *testing.T) {
 	}
 	tcpTestRef(t, p.Node, candidate)
 	for _, key := range []*big.Int{big.NewInt(0), id, new(big.Int).Rsh(id, 1)} {
-		r, err := findSuccessor(address, key)
-		if err != nil || !r.Found {
-			t.Fatalf("FindSuccessor(%s): %+v, %v", key, r, err)
+		var reply FindNodeReply
+		err := call(address, "Kademlia.FindNode", FindNodeArgs{Target: key, Sender: candidate}, &reply)
+		if err != nil {
+			t.Fatal(err)
 		}
-		tcpTestRef(t, r.Node, n.SelfRef)
+		tcpTestRef(t, reply.Node, n.SelfRef)
+		if len(reply.Contacts) != 1 {
+			t.Fatalf("expected one contact, got %d", len(reply.Contacts))
+		}
+		tcpTestRef(t, reply.Contacts[0], candidate)
 	}
 }
 
@@ -115,11 +120,11 @@ func TestTCPRPCErrors(t *testing.T) {
 	}{
 		{"Chord.Unknown", Empty{}, "Unknown RPC method"},
 		{"Chord.Notify", NotifyArgs{}, ""},
-		{"Chord.FindSuccessor", FindSuccessorArgs{}, ""},
+		{"Kademlia.FindNode", FindNodeArgs{}, ""},
 		{"Chord.PutFile", PutFileArgs{}, "empty filename"},
 		{"Chord.GetFile", GetFileArgs{}, "empty filename"},
 	}
-	for _, method := range []string{"Chord.Notify", "Chord.FindSuccessor", "Chord.PutFile", "Chord.GetFile", "Chord.TransferFiles"} {
+	for _, method := range []string{"Chord.Notify", "Kademlia.FindNode", "Chord.PutFile", "Chord.GetFile", "Chord.TransferFiles"} {
 		cases = append(cases, struct {
 			method string
 			args   any

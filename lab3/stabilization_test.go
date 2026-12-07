@@ -12,7 +12,7 @@ import (
 	"time"
 )
 
-// In-memory implementation of the five agreed Chord RPC methods.
+// In-memory implementation of the topology and routing RPC methods.
 // The network mutex protects only the registry and injected faults, never handlers.
 type stabTestNetwork struct {
 	mu     sync.Mutex
@@ -36,16 +36,16 @@ func (net *stabTestNetwork) rpc(address, method string, request, reply any) erro
 		return fmt.Errorf("RPC unavailable: %s %s", address, method)
 	}
 	switch method {
-	case "Chord.FindSuccessor":
-		args, ok := request.(FindSuccessorArgs)
+	case "Kademlia.FindNode":
+		args, ok := request.(FindNodeArgs)
 		if !ok {
-			return fmt.Errorf("bad FindSuccessor request: %T", request)
+			return fmt.Errorf("bad FindNode request: %T", request)
 		}
-		result, err := target.findSuccessor(args.ID)
+		result, err := handleFindNode(target, args)
 		if err != nil {
 			return err
 		}
-		*reply.(*FindSuccessorReply) = result
+		*reply.(*FindNodeReply) = result
 	case "Chord.GetPredecessor":
 		*reply.(*GetPredecessorReply) = target.getPredecessor()
 	case "Chord.GetSuccessors":
@@ -202,10 +202,10 @@ func stabAssertLookups(t *testing.T, nodes []*Node) {
 	}
 }
 
-func stabRefreshFingers(nodes []*Node) {
+func stabRefreshBuckets(nodes []*Node) {
 	for _, n := range nodes {
-		for i := 0; i < m; i++ {
-			n.fixFingers()
+		for i := 0; i < 10; i++ {
+			n.refreshBuckets()
 		}
 	}
 }
@@ -303,13 +303,13 @@ func TestStabJoinN26(t *testing.T) {
 	nodes = append(nodes, n26)
 	stabRounds(nodes, 12)
 	stabAssertRing(t, nodes)
-	stabRefreshFingers(nodes)
+	stabRefreshBuckets(nodes)
 	stabAssertLookups(t, nodes)
 }
 
 func TestStabEightNodesAndWraparound(t *testing.T) {
 	_, nodes := stabRing(t, 4, 21, 56, 4, 43, 12, 32, 26, 60)
-	stabRefreshFingers(nodes)
+	stabRefreshBuckets(nodes)
 	stabAssertLookups(t, nodes)
 }
 
@@ -417,37 +417,40 @@ func TestStabPredecessorChangedDuringPing(t *testing.T) {
 	stabWantPred(t, n, n26)
 }
 
-func TestStabFixFingers(t *testing.T) {
-	_, nodes := stabRing(t, 4, 4, 12, 21, 26, 32, 43, 56)
-	n := nodes[2]
-	for i := 1; i <= m; i++ {
-		n.fixFingers()
-		if n.nextFinger != i {
-			t.Fatalf("nextFinger=%d want %d", n.nextFinger, i)
+func TestStabRefreshBuckets(t *testing.T) {
+	n := &Node{SelfRef: NodeRef{Address: "local", ID: big.NewInt(0)}}
+	n.rememberContact(NodeRef{Address: "node2", ID: big.NewInt(2)})
+	n.rememberContact(NodeRef{Address: "node8", ID: big.NewInt(8)})
+	var target *big.Int
+	var mu sync.Mutex
+	n.rpcCall = func(address, method string, request, reply any) error {
+		if method != "Kademlia.FindNode" {
+			return fmt.Errorf("unexpected method: %s", method)
 		}
-		want := stabOwner(nodes, jump(n.SelfRef.ID, i))
-		got := n.FingerTable[i]
-		if got.ID == nil || got.Address != want.Address || got.ID.Cmp(want.ID) != 0 {
-			t.Fatalf("finger %d = %+v want N%s", i, got, want.ID)
+		mu.Lock()
+		target = request.(FindNodeArgs).Target
+		mu.Unlock()
+		return fmt.Errorf("simulated unavailable contact")
+	}
+	for _, want := range []int{1, 3, 1} {
+		n.refreshBuckets()
+		if target == nil || bucketIndex(n.SelfRef.ID, target) != want {
+			t.Fatalf("refresh target %v not in bucket %d", target, want)
 		}
-	}
-	n.fixFingers()
-	if n.nextFinger != 1 {
-		t.Fatalf("index should wrap to 1, got %d", n.nextFinger)
-	}
-	if n.FingerTable[0].ID != nil {
-		t.Fatal("finger 0 must remain unused")
+		if n.nextBucket != (want+1)%m {
+			t.Fatal("incorrect next bucket")
+		}
 	}
 }
 
 func TestStabConcurrentMaintenanceAndLookup(t *testing.T) {
 	_, nodes := stabRing(t, 4, 4, 12, 21, 26, 32, 43, 56, 60)
-	stabRefreshFingers(nodes)
+	stabRefreshBuckets(nodes)
 	var wg sync.WaitGroup
 	errs := make(chan error, len(nodes)*3)
 	for _, n := range nodes {
-		// Exactly one fixFingers goroutine per node, as in production.
-		for _, task := range []func(){n.stabilize, n.fixFingers, n.checkPredecessor} {
+		// Exactly one refreshBuckets goroutine per node, as in production.
+		for _, task := range []func(){n.stabilize, n.refreshBuckets, n.checkPredecessor} {
 			wg.Add(1)
 			go func(task func()) {
 				defer wg.Done()
@@ -470,11 +473,22 @@ func TestStabConcurrentMaintenanceAndLookup(t *testing.T) {
 					}
 					// Simulate PrintState taking a snapshot under the same mutex.
 					n.mu.Lock()
-					fingers := append([]NodeRef(nil), n.FingerTable...)
+					var buckets [m][]NodeRef
+					for i, bucket := range n.KBuckets {
+						buckets[i] = append([]NodeRef(nil), bucket...)
+					}
 					n.mu.Unlock()
-					if len(fingers) != m+1 {
-						errs <- fmt.Errorf("bad finger table length")
-						return
+					for i, bucket := range buckets {
+						if len(bucket) > k {
+							errs <- fmt.Errorf("bucket %d exceeds capacity", i)
+							return
+						}
+						for _, ref := range bucket {
+							if bucketIndex(n.SelfRef.ID, ref.ID) != i {
+								errs <- fmt.Errorf("incorrect bucket index %d", i)
+								return
+							}
+						}
 					}
 					_ = n.getSuccessors()
 					_ = n.getPredecessor()
@@ -503,10 +517,6 @@ func TestStabStartMaintenance(t *testing.T) {
 	}
 	net, nodes := stabRing(t, 4, 4, 12, 21, 26, 32, 43, 56)
 	n := nodes[2]
-	// Force the first finger to be stale. Observe its repair under mu, never read nextFinger concurrently.
-	n.mu.Lock()
-	n.FingerTable[1] = nodes[4].SelfRef
-	n.mu.Unlock()
 	net.mu.Lock()
 	net.calls = map[string]int{}
 	net.mu.Unlock()
@@ -516,11 +526,9 @@ func TestStabStartMaintenance(t *testing.T) {
 		net.mu.Lock()
 		stabilized := net.calls["Chord.GetSuccessors"] > 0 && net.calls["Chord.Notify"] > 0
 		checked := net.calls["Chord.Ping"] > 0
+		refreshed := net.calls["Kademlia.FindNode"] > 0
 		net.mu.Unlock()
-		n.mu.Lock()
-		fixed := n.FingerTable[1].Address == nodes[3].SelfRef.Address
-		n.mu.Unlock()
-		if stabilized && checked && fixed {
+		if stabilized && checked && refreshed {
 			return
 		}
 		time.Sleep(time.Millisecond)
@@ -528,12 +536,14 @@ func TestStabStartMaintenance(t *testing.T) {
 	t.Fatal("did not observe all three periodic operations")
 }
 
-// Acceptance regression: a stale finger can still name a crashed peer even
-// after successor/predecessor topology has healed. Do not mask this with retries
-// or manually clearing fingers: the routing implementation must handle it.
+// A stale bucket contact may still name a crashed peer after the ring heals.
+// The routing implementation must handle it without manually clearing buckets.
 func TestStabLookupAfterFailure(t *testing.T) {
 	net, nodes := stabRing(t, 4, 4, 12, 21, 26, 32, 43, 56)
-	stabRefreshFingers(nodes)
+	stabRefreshBuckets(nodes)
+	for _, n := range nodes {
+		n.rememberContact(nodes[4].SelfRef)
+	}
 	net.kill(nodes[4]) // N32
 	live := append(append([]*Node(nil), nodes[:4]...), nodes[5:]...)
 	stabRounds(live, 20)
@@ -545,7 +555,7 @@ func TestStabSuccessorCountLimits(t *testing.T) {
 	for _, r := range []int{1, 2, 32} {
 		t.Run(fmt.Sprintf("r=%d", r), func(t *testing.T) {
 			_, nodes := stabRing(t, r, 4, 12, 21, 32, 43, 56, 60, 62)
-			stabRefreshFingers(nodes)
+			stabRefreshBuckets(nodes)
 			stabAssertLookups(t, nodes)
 		})
 	}
@@ -562,37 +572,25 @@ func TestStabRestartAndRejoin(t *testing.T) {
 	live = append(live, restarted)
 	stabRounds(live, 20)
 	stabAssertRing(t, live)
-	stabRefreshFingers(live)
+	stabRefreshBuckets(live)
 	stabAssertLookups(t, live)
 }
 
-func TestStabFingerLookupError(t *testing.T) {
-	_, nodes := stabRing(t, 4, 4, 12, 21, 26, 32, 43, 56)
-	n := nodes[2]
-	stabRefreshFingers(nodes)
-	// Finger 5 targets 37, so the existing routing path uses N32.
-	n.nextFinger = 4
-	n.FingerTable[5] = nodes[4].SelfRef // Deliberately stale entry.
-	old := n.FingerTable[5]
-	// Use a controlled transport that fails all remote lookup requests.
-	rpc := n.rpcCall
+func TestStabBucketLookupError(t *testing.T) {
+	n := &Node{SelfRef: NodeRef{Address: "local", ID: big.NewInt(0)}}
+	old := NodeRef{Address: "node8", ID: big.NewInt(8)}
+	n.rememberContact(old)
 	calls := 0
 	n.rpcCall = func(address, method string, request, reply any) error {
-		if method == "Chord.FindSuccessor" {
-			calls++
-			return fmt.Errorf("injected lookup failure")
-		}
-		return rpc(address, method, request, reply)
+		calls++ // Only one candidate in this test.
+		return fmt.Errorf("injected lookup failure")
 	}
-	n.fixFingers()
-	if calls == 0 {
-		t.Fatal("expected injected remote lookup failure")
+	n.refreshBuckets()
+	if calls != 1 || n.nextBucket != 4 {
+		t.Fatal("refresh did not attempt the lookup and advance")
 	}
-	if n.nextFinger != 5 {
-		t.Fatal("finger index should advance even if lookup fails")
-	}
-	if got := n.FingerTable[5]; got.Address != old.Address || got.ID.Cmp(old.ID) != 0 {
-		t.Fatal("failed lookup overwrote the old entry")
+	if len(n.KBuckets[3]) != 1 || !sameNode(n.KBuckets[3][0], old) {
+		t.Fatal("failed lookup overwrote the old contact")
 	}
 }
 
@@ -604,7 +602,7 @@ func TestStabMultipleJoinsBeforeStabilization(t *testing.T) {
 	}
 	stabRounds(nodes, 30)
 	stabAssertRing(t, nodes)
-	stabRefreshFingers(nodes)
+	stabRefreshBuckets(nodes)
 	stabAssertLookups(t, nodes)
 	// Explicitly test the largest key in the real 160-bit identifier space.
 	key := new(big.Int).Sub(new(big.Int).Lsh(big.NewInt(1), uint(m)), big.NewInt(1))

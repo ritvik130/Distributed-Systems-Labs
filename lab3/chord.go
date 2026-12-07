@@ -63,7 +63,6 @@ func NewNode(cfg Config, rpcCall RPCFunc) (*Node, error) {
 		SelfRef:           selfRef,
 		Successors:        make([]NodeRef, 0, cfg.SuccessorCount),
 		Predecessor:       nil,
-		FingerTable:       make([]NodeRef, m+1),
 		Files:             make(map[string]StoredFile),
 		Replicas:          make(map[string]ReplicaFile),
 		StorageDir:        storageDir,
@@ -72,7 +71,6 @@ func NewNode(cfg Config, rpcCall RPCFunc) (*Node, error) {
 		PrimaryRoot:       primaryRoot,
 		ReplicaRoot:       replicaRoot,
 		Config:            cfg,
-		nextFinger:        0,
 		rpcCall:           rpcCall,
 	}
 
@@ -98,12 +96,8 @@ func (n *Node) create() {
 
 	n.Successors = make([]NodeRef, n.Config.SuccessorCount)
 
-	// Initially, all successors and fingers point to the local node.
+	// Initially, all successors point to the local node.
 	for i := range n.Successors {
 		n.Successors[i] = n.SelfRef
-	}
-
-	for i := 1; i <= m; i++ {
-		n.FingerTable[i] = n.SelfRef
 	}
 }

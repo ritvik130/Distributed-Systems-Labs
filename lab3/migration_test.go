@@ -193,7 +193,7 @@ func TestMigrationLookupFailure(t *testing.T) {
 	calls := 0
 	n.rpcCall = func(address, method string, request, reply any) error {
 		calls++
-		if method != "Chord.FindSuccessor" {
+		if method != "Chord.GetSuccessors" {
 			t.Fatalf("unexpected RPC after lookup failure: %s", method)
 		}
 		return errors.New("simulated routing failure")

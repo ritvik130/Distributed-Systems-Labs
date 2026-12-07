@@ -53,7 +53,7 @@ func parseFlags(args []string) (Config, error) {
 	joinAddress := fs.String("ja", "", "IP address of an existing node to join")
 	joinPort := fs.Int("jp", 0, "port of an existing node to join")
 	ts := fs.Int("ts", 0, "stabilize interval in milliseconds")
-	tff := fs.Int("tff", 0, "fix fingers interval in milliseconds")
+	tff := fs.Int("tff", 0, "k-bucket refresh interval in milliseconds")
 	tcp := fs.Int("tcp", 0, "check predecessor interval in milliseconds")
 	successors := fs.Int("r", 0, "number of successors to keep")
 	idText := fs.String("i", "", "optional node ID override, in hex")

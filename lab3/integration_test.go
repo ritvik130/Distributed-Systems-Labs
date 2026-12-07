@@ -27,7 +27,7 @@ func tcpTestRounds(nodes []*Node, count int) {
 	}
 }
 
-// Computes the expected owner independently of Find and the finger table.
+// Computes the expected owner independently of Find and the routing table.
 func tcpTestSorted(nodes []*Node) []*Node {
 	sorted := append([]*Node(nil), nodes...)
 	sort.Slice(sorted, func(i, j int) bool { return sorted[i].SelfRef.ID.Cmp(sorted[j].SelfRef.ID) < 0 })
@@ -99,46 +99,34 @@ func TestTCPEightNodeRing(t *testing.T) {
 		tcpTestRounds(nodes, 10)
 	}
 	tcpTestAssertRing(t, nodes)
-	// Verify every finger entry, not only the first one.
 	for _, n := range nodes {
-		for i := 1; i <= m; i++ {
-			n.fixFingers()
+		for i := 0; i < 10; i++ {
+			n.refreshBuckets()
 		}
-		n.mu.Lock()
-		fingers := append([]NodeRef(nil), n.FingerTable...)
-		n.mu.Unlock()
-		for i := 1; i <= m; i++ {
-			key := new(big.Int).Add(n.SelfRef.ID, new(big.Int).Lsh(big.NewInt(1), uint(i-1)))
-			key.Mod(key, new(big.Int).Lsh(big.NewInt(1), 160))
-			tcpTestRef(t, fingers[i], tcpTestOwner(nodes, key))
+		if len(n.closestContacts(n.SelfRef.ID)) == 0 {
+			t.Fatal("empty routing table")
 		}
 	}
 	tcpTestAssertLookups(t, nodes)
-	// Confirm that RPC routing alternatives survive JSON serialization.
-	foundAlternative := false
+	// Verify that routing contacts survive JSON serialization.
 	for _, n := range nodes {
-		for _, other := range nodes {
-			if other == n {
-				continue
-			}
-			reply, err := findSuccessor(n.SelfRef.Address, other.SelfRef.ID)
-			if err != nil {
-				t.Fatal(err)
-			}
-			if !reply.Found && len(reply.Candidates) > 0 {
-				foundAlternative = true
-				for _, ref := range reply.Candidates {
-					tcpTestRef(t, ref, tcpTestOwner(nodes, ref.ID))
-				}
-				break
+		var reply FindNodeReply
+		if err := call(n.SelfRef.Address, "Kademlia.FindNode", FindNodeArgs{
+			Target: n.SelfRef.ID,
+			Sender: nodes[0].SelfRef,
+		}, &reply); err != nil {
+			t.Fatal(err)
+		}
+		tcpTestRef(t, reply.Node, n.SelfRef)
+		if len(reply.Contacts) == 0 || len(reply.Contacts) > k {
+			t.Fatal("incorrect contact count")
+		}
+		for i, ref := range reply.Contacts {
+			tcpTestRef(t, ref, tcpTestOwner(nodes, ref.ID))
+			if i > 0 && xorDistance(reply.Contacts[i-1].ID, n.SelfRef.ID).Cmp(xorDistance(ref.ID, n.SelfRef.ID)) > 0 {
+				t.Fatal("contacts not sorted by XOR distance")
 			}
 		}
-		if foundAlternative {
-			break
-		}
-	}
-	if !foundAlternative {
-		t.Fatal("no routing alternatives returned")
 	}
 	// Store a file on a surviving owner before shutting down another node.
 	filename := "survivor.txt"
@@ -152,6 +140,9 @@ func TestTCPEightNodeRing(t *testing.T) {
 		victim = 2
 	}
 	dead := nodes[victim]
+	for _, n := range nodes {
+		n.rememberContact(dead.SelfRef)
+	}
 	stops[victim]()
 	if err := ping(dead.SelfRef.Address); err == nil {
 		t.Fatal("dead node still reachable")
@@ -160,7 +151,7 @@ func TestTCPEightNodeRing(t *testing.T) {
 	survivors = append(survivors, nodes[victim+1:]...)
 	tcpTestRounds(survivors, 10)
 	tcpTestAssertRing(t, survivors)
-	// Deliberately leave stale finger entries in place after failure.
+	// Deliberately leave stale bucket contacts in place after failure.
 	tcpTestAssertLookups(t, survivors)
 	for _, n := range survivors {
 		got, err := n.Find(key)
@@ -327,7 +318,7 @@ func TestChordCLIProcesses(t *testing.T) {
 	p2.send(t, "PrintState")
 	p2.expect(t, "Stored files:")
 	p2.expect(t, filename+" (key")
-	p2.expect(t, "Fingers:")
+	p2.expect(t, "K-buckets:")
 	p1.send(t, "Lookup missing-file.txt")
 	p1.expect(t, "File not found:")
 	p1.send(t, "StoreFile")
