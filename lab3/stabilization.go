@@ -1,7 +1,9 @@
 package main
 
 import (
+	"crypto/rand"
 	"fmt"
+	"math/big"
 	"time"
 )
 
@@ -139,6 +141,8 @@ func (n *Node) stabilize() {
 		return
 	}
 
+	n.rememberContact(successor)
+
 	// Notify the successor that we may be its predecessor.
 	var ack Ack
 
@@ -181,28 +185,6 @@ func (n *Node) buildSuccessorList(successor NodeRef, others []NodeRef) []NodeRef
 	return result
 }
 
-// Refreshes one finger table entry per call.
-func (n *Node) fixFingers() {
-	// Only the fixFingers maintenance goroutine accesses nextFinger.
-	n.nextFinger++
-
-	if n.nextFinger > m {
-		n.nextFinger = 1
-	}
-
-	id := jump(n.SelfRef.ID, n.nextFinger)
-
-	successor, err := n.Find(id)
-
-	if err != nil {
-		return
-	}
-
-	n.mu.Lock()
-	n.FingerTable[n.nextFinger] = successor
-	n.mu.Unlock()
-}
-
 // Checks whether the current predecessor is still reachable.
 func (n *Node) checkPredecessor() {
 	n.mu.Lock()
@@ -224,6 +206,50 @@ func (n *Node) checkPredecessor() {
 	}
 }
 
+// Refreshes one non-empty k-bucket per call.
+func (n *Node) refreshBuckets() {
+	n.mu.Lock()
+
+	// -1 means that no non-empty bucket has been found yet.
+	index := -1
+
+	// Search for the next non-empty bucket in round-robin order.
+	for i := 0; i < m; i++ {
+		current := (n.nextBucket + i) % m
+
+		if len(n.KBuckets[current]) > 0 {
+			index = current
+
+			n.nextBucket = (current + 1) % m
+			break
+		}
+	}
+
+	n.mu.Unlock()
+
+	if index == -1 {
+		return
+	}
+
+	// Calculate the minimum XOR distance of the selected bucket: 2^index.
+	lower := new(big.Int).Exp(big.NewInt(2), big.NewInt(int64(index)), nil)
+
+	// Generate a random offset between 0 and lower - 1.
+	offset, err := rand.Int(rand.Reader, lower)
+	if err != nil {
+		return
+	}
+
+	// Select a random distance within the bucket's range.
+	distance := new(big.Int).Add(lower, offset)
+
+	// XOR(selfID, target) equals the selected distance.
+	target := xorDistance(n.SelfRef.ID, distance)
+
+	// We do not need the returned node, only the routing table updates.
+	n.kademliaLookup(target)
+}
+
 // Executes a task periodically without overlapping its invocations.
 func runPeriodic(interval time.Duration, task func()) {
 	ticker := time.NewTicker(interval)
@@ -237,7 +263,7 @@ func runPeriodic(interval time.Duration, task func()) {
 // Starts the five independent maintenance goroutines.
 func (n *Node) startMaintenance() {
 	go runPeriodic(n.Config.StabilizeInterval, n.stabilize)
-	go runPeriodic(n.Config.FixFingersInterval, n.fixFingers)
+	go runPeriodic(n.Config.FixFingersInterval, n.refreshBuckets)
 	go runPeriodic(n.Config.CheckPredInterval, n.checkPredecessor)
 	go runPeriodic(n.Config.StabilizeInterval, n.migrateFiles)
 	go runPeriodic(n.Config.StabilizeInterval, n.repairStorage)

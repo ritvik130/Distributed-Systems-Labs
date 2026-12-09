@@ -65,7 +65,7 @@ func TestRoutingPerformance(t *testing.T) {
 			// Warm up the routing tables before measuring lookups.
 			for i := 0; i < m; i++ {
 				for _, n := range nodes {
-					n.fixFingers() // On main, use n.refreshBuckets() instead.
+					n.refreshBuckets() // On main, use n.refreshBuckets() instead.
 				}
 			}
 

@@ -7,10 +7,11 @@ import (
 
 // Holds the local state of a Chord node.
 type Node struct {
-	SelfRef     NodeRef
-	Successors  []NodeRef
-	Predecessor *NodeRef
-	FingerTable []NodeRef
+	SelfRef        NodeRef
+	Successors     []NodeRef
+	Predecessor    *NodeRef
+	KBuckets       [m][]NodeRef
+	bucketRevision [m]uint64
 
 	Files    map[string]StoredFile
 	Replicas map[string]ReplicaFile
@@ -24,10 +25,9 @@ type Node struct {
 
 	Config Config
 
-	nextFinger int
-
 	mu      sync.Mutex
 	filesMu sync.Mutex
 
-	rpcCall RPCFunc
+	rpcCall    RPCFunc
+	nextBucket int
 }

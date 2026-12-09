@@ -83,13 +83,6 @@ func dispatch(request Request, node *Node) (resp Response) {
 		}
 		return respond(handleNotify(node, args))
 
-	case "Chord.FindSuccessor":
-		var args FindSuccessorArgs
-		if err := json.Unmarshal(request.Payload, &args); err != nil {
-			return fail("invalid FindSuccessor request")
-		}
-		return respond(handleFindSuccessor(node, args))
-
 	case "Chord.PutFile":
 		var args PutFileArgs
 		err := json.Unmarshal(request.Payload, &args)
@@ -127,6 +120,14 @@ func dispatch(request Request, node *Node) (resp Response) {
 			return fail("invalid GetReplicaFile request")
 		}
 		return respond(handleGetReplicaFile(node, args))
+	case "Kademlia.FindNode":
+		var args FindNodeArgs
+
+		if err := json.Unmarshal(request.Payload, &args); err != nil {
+			return fail("invalid FindNode request")
+		}
+
+		return respond(handleFindNode(node, args))
 
 	default:
 		return fail("Unknown RPC method: " + request.Method)
@@ -176,11 +177,6 @@ func handleNotify(node *Node, args NotifyArgs) (Ack, error) {
 	}
 
 	return Ack{OK: true}, nil
-}
-
-// Returns the owner or alternative routing hops.
-func handleFindSuccessor(node *Node, args FindSuccessorArgs) (FindSuccessorReply, error) {
-	return node.findSuccessor(args.ID)
 }
 
 // Stores an incoming file in local storage.
@@ -249,4 +245,24 @@ func handleGetReplicaFile(node *Node, args GetReplicaFileArgs) (GetReplicaFileRe
 
 	replica, found := node.loadReplica(args.Filename)
 	return GetReplicaFileReply{Found: found, Replica: replica}, nil
+}
+
+// Returns the closest known contacts to the requested target.
+func handleFindNode(node *Node, args FindNodeArgs) (FindNodeReply, error) {
+	if args.Target == nil || args.Target.Sign() < 0 ||
+		args.Target.BitLen() > m {
+		return FindNodeReply{}, fmt.Errorf("invalid target ID")
+	}
+
+	if args.Sender.ID == nil || args.Sender.Address == "" ||
+		args.Sender.ID.Sign() < 0 || args.Sender.ID.BitLen() > m {
+		return FindNodeReply{}, fmt.Errorf("invalid sender")
+	}
+
+	node.rememberContact(args.Sender)
+
+	return FindNodeReply{
+		Node:     node.SelfRef,
+		Contacts: node.closestContacts(args.Target),
+	}, nil
 }

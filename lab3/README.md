@@ -1,10 +1,10 @@
-# Lab 3 — Chord Distributed Hash Table
+# Lab 3 — Chord–Kademlia Hybrid
 
 ## Overview
 
 This project implements a distributed hash table based on the Chord protocol, including:
 
-- Chord routing using finger tables and successor lists.
+- Kademlia-style routing using XOR-based k-buckets and parallel queries, with Chord ring ownership.
 - Periodic stabilization and predecessor checks.
 - Persistent file storage and file migration.
 - File replication and failure recovery.
@@ -52,7 +52,7 @@ Any reachable node already belonging to the ring can be used as a bootstrap node
 | `--ja` | Bootstrap IP address | Optional |
 | `--jp` | Bootstrap port | Optional |
 | `--ts` | Stabilization interval | 1–60000 ms |
-| `--tff` | Fix fingers interval | 1–60000 ms |
+| `--tff` | Bucket refresh interval | 1–60000 ms |
 | `--tcp` | Check predecessor interval | 1–60000 ms |
 | `-r` | Successor count | 1–32 |
 | `-i` | Node ID override | Optional hexadecimal ID |
