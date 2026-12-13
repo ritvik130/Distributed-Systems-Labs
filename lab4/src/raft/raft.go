@@ -61,6 +61,7 @@ type Raft struct {
 	nextIndex   []int
 	matchIndex  []int
 	applyCh     chan ApplyMsg
+	applyCond   *sync.Cond
 	done        chan struct{}
 
 	// Server state and election timing
@@ -87,6 +88,7 @@ func Make(peers []*labrpc.ClientEnd, me int,
 	rf.commitIndex = 0
 	rf.lastApplied = 0
 	rf.applyCh = applyCh
+	rf.applyCond = sync.NewCond(&rf.mu)
 	rf.done = make(chan struct{})
 
 	rf.readPersist(persister.ReadRaftState())
@@ -113,10 +115,14 @@ func (rf *Raft) GetState() (int, bool) {
 	return term, isleader
 }
 
-// thread-safe version of if dead == 0 then dead = 1 close(done)
+// Stops the peer and wakes the applier if it is waiting.
 func (rf *Raft) Kill() {
 	if atomic.CompareAndSwapInt32(&rf.dead, 0, 1) {
 		close(rf.done)
+
+		rf.mu.Lock()
+		rf.applyCond.Broadcast()
+		rf.mu.Unlock()
 	}
 }
 
@@ -167,9 +173,11 @@ func (rf *Raft) RequestVote(args *RequestVoteArgs, reply *RequestVoteReply) {
 
 	reply.Term = rf.currentTerm
 
+	// Get our own last log index and term.
 	lastLogIndex := len(rf.log) - 1
 	lastLogTerm := rf.log[lastLogIndex].Term
 
+	// Check whether the candidate's log is at least as up-to-date as ours.
 	logIsUpToDate := args.LastLogTerm > lastLogTerm ||
 		(args.LastLogTerm == lastLogTerm && args.LastLogIndex >= lastLogIndex)
 
@@ -361,6 +369,7 @@ func (rf *Raft) AppendEntries(args *AppendEntriesArgs, reply *AppendEntriesReply
 	// Only advance the commit index.
 	if newCommit > rf.commitIndex {
 		rf.commitIndex = newCommit
+		rf.applyCond.Signal()
 	}
 
 	reply.Success = true
@@ -514,17 +523,25 @@ func (rf *Raft) Start(command interface{}) (int, int, bool) {
 // Initializes replication state after winning an election. Caller holds rf.mu.
 func (rf *Raft) becomeLeader() {
 	rf.state = Leader
+
 	rf.nextIndex = make([]int, len(rf.peers))
 	rf.matchIndex = make([]int, len(rf.peers))
 
 	for i := range rf.peers {
 		rf.nextIndex[i] = len(rf.log)
 	}
+
 	rf.matchIndex[rf.me] = len(rf.log) - 1
 }
 
 // Commits current-term entries replicated on a majority. Caller holds rf.mu.
 func (rf *Raft) advanceCommitIndex() {
+	if rf.state != Leader {
+		return
+	}
+
+	majority := len(rf.peers)/2 + 1
+
 	for index := len(rf.log) - 1; index > rf.commitIndex; index-- {
 		if rf.log[index].Term != rf.currentTerm {
 			continue
@@ -537,8 +554,9 @@ func (rf *Raft) advanceCommitIndex() {
 			}
 		}
 
-		if count >= len(rf.peers)/2+1 {
+		if count >= majority {
 			rf.commitIndex = index
+			rf.applyCond.Signal()
 			return
 		}
 	}
@@ -548,10 +566,14 @@ func (rf *Raft) advanceCommitIndex() {
 func (rf *Raft) applier() {
 	for !rf.killed() {
 		rf.mu.Lock()
-		if rf.lastApplied >= rf.commitIndex {
+		// Wait until there is a committed entry to apply.
+		for rf.lastApplied >= rf.commitIndex && !rf.killed() {
+			rf.applyCond.Wait()
+		}
+
+		if rf.killed() {
 			rf.mu.Unlock()
-			time.Sleep(10 * time.Millisecond)
-			continue
+			return
 		}
 
 		index := rf.lastApplied + 1
