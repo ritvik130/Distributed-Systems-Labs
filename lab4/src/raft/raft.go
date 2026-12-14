@@ -1,11 +1,13 @@
 package raft
 
 import (
+	"bytes"
 	"math/rand"
 	"sync"
 	"sync/atomic"
 	"time"
 
+	"6.5840/labgob"
 	"6.5840/labrpc"
 )
 
@@ -169,6 +171,7 @@ func (rf *Raft) RequestVote(args *RequestVoteArgs, reply *RequestVoteReply) {
 		rf.currentTerm = args.Term
 		rf.state = Follower
 		rf.votedFor = -1
+		rf.persist()
 	}
 
 	reply.Term = rf.currentTerm
@@ -185,6 +188,7 @@ func (rf *Raft) RequestVote(args *RequestVoteArgs, reply *RequestVoteReply) {
 
 	if canVote && logIsUpToDate {
 		rf.votedFor = args.CandidateID
+		rf.persist()
 		reply.VoteGranted = true
 		rf.resetElectionTimeout()
 	}
@@ -210,6 +214,8 @@ func (rf *Raft) startElection() {
 	rf.state = Candidate
 	rf.currentTerm++
 	rf.votedFor = rf.me
+
+	rf.persist()
 
 	rf.resetElectionTimeout()
 
@@ -244,6 +250,7 @@ func (rf *Raft) startElection() {
 			rf.currentTerm = reply.Term
 			rf.votedFor = -1
 			rf.state = Follower
+			rf.persist()
 			rf.resetElectionTimeout()
 			return
 		}
@@ -314,6 +321,7 @@ func (rf *Raft) AppendEntries(args *AppendEntriesArgs, reply *AppendEntriesReply
 	if args.Term > rf.currentTerm {
 		rf.currentTerm = args.Term
 		rf.votedFor = -1
+		rf.persist()
 	}
 
 	rf.state = Follower
@@ -341,20 +349,26 @@ func (rf *Raft) AppendEntries(args *AppendEntriesArgs, reply *AppendEntriesReply
 	}
 
 	// Skip matching entries and replace or append the rest.
+	logChanged := false
+
 	for i, entry := range args.Entries {
 		index := args.PrevLogIndex + 1 + i
 
-		// Append missing entries.
 		if index >= len(rf.log) {
 			rf.log = append(rf.log, args.Entries[i:]...)
+			logChanged = true
 			break
 		}
 
-		// Replace conflicting entries.
 		if rf.log[index].Term != entry.Term {
 			rf.log = append(rf.log[:index], args.Entries[i:]...)
+			logChanged = true
 			break
 		}
+	}
+
+	if logChanged {
+		rf.persist()
 	}
 
 	// Update the commit index without exceeding the matched log.
@@ -428,6 +442,7 @@ func (rf *Raft) sendHeartbeats() {
 			rf.currentTerm = reply.Term
 			rf.votedFor = -1
 			rf.state = Follower
+			rf.persist()
 			rf.resetElectionTimeout()
 			return
 		}
@@ -510,6 +525,7 @@ func (rf *Raft) Start(command interface{}) (int, int, bool) {
 	}
 
 	rf.log = append(rf.log, newLog)
+	rf.persist()
 	index := len(rf.log) - 1
 
 	rf.matchIndex[rf.me] = index
@@ -600,14 +616,43 @@ func (rf *Raft) applier() {
 // ---------------------
 
 func (rf *Raft) persist() {
-	// Your code here (2C).
+	w := new(bytes.Buffer)
+	e := labgob.NewEncoder(w)
+
+	e.Encode(rf.currentTerm)
+	e.Encode(rf.votedFor)
+	e.Encode(rf.log)
+
+	raftstate := w.Bytes()
+
+	rf.persister.Save(raftstate, rf.persister.ReadSnapshot())
 }
 
 func (rf *Raft) readPersist(data []byte) {
 	if data == nil || len(data) < 1 {
 		return
 	}
-	// Your code here (2C).
+
+	r := bytes.NewBuffer(data)
+	d := labgob.NewDecoder(r)
+
+	var currentTerm int
+	var votedFor int
+	var log []LogEntry
+
+	if d.Decode(&currentTerm) != nil ||
+		d.Decode(&votedFor) != nil ||
+		d.Decode(&log) != nil {
+		return
+	}
+
+	rf.currentTerm = currentTerm
+	rf.votedFor = votedFor
+	rf.log = log
+}
+
+func (rf *Raft) RaftStateSize() int {
+	return rf.persister.RaftStateSize()
 }
 
 // Part 2D - Snapshots
