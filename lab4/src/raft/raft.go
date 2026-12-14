@@ -189,6 +189,7 @@ func (rf *Raft) RequestVote(args *RequestVoteArgs, reply *RequestVoteReply) {
 	if canVote && logIsUpToDate {
 		rf.votedFor = args.CandidateID
 		rf.persist()
+
 		reply.VoteGranted = true
 		rf.resetElectionTimeout()
 	}
@@ -214,7 +215,6 @@ func (rf *Raft) startElection() {
 	rf.state = Candidate
 	rf.currentTerm++
 	rf.votedFor = rf.me
-
 	rf.persist()
 
 	rf.resetElectionTimeout()
@@ -249,8 +249,9 @@ func (rf *Raft) startElection() {
 		if reply.Term > rf.currentTerm {
 			rf.currentTerm = reply.Term
 			rf.votedFor = -1
-			rf.state = Follower
 			rf.persist()
+			rf.state = Follower
+
 			rf.resetElectionTimeout()
 			return
 		}
@@ -349,26 +350,22 @@ func (rf *Raft) AppendEntries(args *AppendEntriesArgs, reply *AppendEntriesReply
 	}
 
 	// Skip matching entries and replace or append the rest.
-	logChanged := false
-
 	for i, entry := range args.Entries {
 		index := args.PrevLogIndex + 1 + i
 
+		// Append missing entries.
 		if index >= len(rf.log) {
 			rf.log = append(rf.log, args.Entries[i:]...)
-			logChanged = true
+			rf.persist()
 			break
 		}
 
+		// Replace conflicting entries.
 		if rf.log[index].Term != entry.Term {
 			rf.log = append(rf.log[:index], args.Entries[i:]...)
-			logChanged = true
+			rf.persist()
 			break
 		}
-	}
-
-	if logChanged {
-		rf.persist()
 	}
 
 	// Update the commit index without exceeding the matched log.
@@ -441,8 +438,8 @@ func (rf *Raft) sendHeartbeats() {
 		if reply.Term > rf.currentTerm {
 			rf.currentTerm = reply.Term
 			rf.votedFor = -1
-			rf.state = Follower
 			rf.persist()
+			rf.state = Follower
 			rf.resetElectionTimeout()
 			return
 		}
@@ -526,6 +523,7 @@ func (rf *Raft) Start(command interface{}) (int, int, bool) {
 
 	rf.log = append(rf.log, newLog)
 	rf.persist()
+
 	index := len(rf.log) - 1
 
 	rf.matchIndex[rf.me] = index
@@ -615,21 +613,25 @@ func (rf *Raft) applier() {
 // Part 2C - Persistence
 // ---------------------
 
+// Saves the persistent Raft state
 func (rf *Raft) persist() {
 	w := new(bytes.Buffer)
 	e := labgob.NewEncoder(w)
 
-	e.Encode(rf.currentTerm)
-	e.Encode(rf.votedFor)
-	e.Encode(rf.log)
+	if e.Encode(rf.currentTerm) != nil ||
+		e.Encode(rf.votedFor) != nil ||
+		e.Encode(rf.log) != nil {
+		panic("Failed to encode Raft state")
+	}
 
 	raftstate := w.Bytes()
-
-	rf.persister.Save(raftstate, rf.persister.ReadSnapshot())
+	rf.persister.Save(raftstate, nil)
 }
 
+// Restores the previously saved Raft state
 func (rf *Raft) readPersist(data []byte) {
-	if data == nil || len(data) < 1 {
+
+	if len(data) == 0 {
 		return
 	}
 
@@ -643,16 +645,12 @@ func (rf *Raft) readPersist(data []byte) {
 	if d.Decode(&currentTerm) != nil ||
 		d.Decode(&votedFor) != nil ||
 		d.Decode(&log) != nil {
-		return
+		panic("Failed to decode Raft state")
 	}
 
 	rf.currentTerm = currentTerm
 	rf.votedFor = votedFor
 	rf.log = log
-}
-
-func (rf *Raft) RaftStateSize() int {
-	return rf.persister.RaftStateSize()
 }
 
 // Part 2D - Snapshots
