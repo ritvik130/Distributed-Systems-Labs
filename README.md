@@ -1,71 +1,31 @@
-# Distributed Systems Labs
+# Lab 3 — Chord Distributed Hash Table
 
-This repository contains implementations developed as part of the Distributed Systems course. The labs explore distributed communication, concurrency, coordination, fault tolerance, and decentralized systems using Go.
+A decentralized Chord DHT using consistent hashing, successor lists, finger tables, file migration, replication and recovery.
 
-## Lab 1 – HTTP Server & Publish-Subscribe
+## Build and run
 
-Implemented a concurrent HTTP server and a Publish-Subscribe messaging system in Go.
+From the repository root, on Linux with Docker (the node scripts use host networking):
 
-**Implemented features:**
-- Concurrent HTTP server using Go goroutines.
-- HTTP endpoints for serving files and handling file uploads.
-- Request validation, upload size limits, and supported content types.
-- Publish-Subscribe broker with topic creation and management.
-- Client subscription and unsubscription to topics.
-- Message publishing and delivery to subscribers using channels.
-- Thread-safe broker and topic management using mutexes.
-- Docker-based deployment with persistent storage using Docker Compose.
-- Multi-stage Docker build.
+```bash
+cd lab3
+docker build -t chord-node .
+bash scripts/start-node-cli.sh node1 -a 127.0.0.1 -p 8001 --ts 1000 --tff 300 --tcp 1000 -r 4
+docker attach node1
+```
 
-**Concepts:** TCP networking, HTTP, concurrency, goroutines, channels, synchronization, and Publish-Subscribe architecture.
+In another terminal in `lab3/`, join the ring:
 
-## Lab 2 – Distributed MapReduce
+```bash
+bash scripts/start-node-cli.sh node2 -a 127.0.0.1 -p 8002 --ja 127.0.0.1 --jp 8001 --ts 1000 --tff 300 --tcp 1000 -r 4
+docker attach node2
+```
 
-Implemented a distributed MapReduce framework in Go using a coordinator-worker architecture.
+Detach without stopping a node using Ctrl+P, then Ctrl+Q. For AWS EC2, use the participating instances' private IP addresses.
 
-**Implemented features:**
-- Coordinator-worker communication using RPC.
-- Worker registration and identification.
-- Dynamic assignment of Map and Reduce tasks.
-- Map workers process input files and generate intermediate key-value data.
-- Intermediate data transfer between workers.
-- Reduce workers retrieve intermediate data and generate final output.
-- Worker heartbeats and task progress reporting.
-- Task reassignment when workers fail or become unresponsive.
-- Attempt tracking to prevent outdated workers from overwriting successful results.
-- Coordinator state persistence.
-- Distributed deployment with the coordinator and workers running on separate AWS EC2 instances.
+## Testing
 
-**Concepts:** Distributed computation, RPC, task scheduling, fault tolerance, concurrency, failure detection, and distributed coordination.
+The full test suite is maintained on the [lab3/chord-testing](https://github.com/ritvik130/Distributed-Systems-Labs/tree/lab3/chord-testing) branch.
 
-## Lab 3 – Chord Distributed Hash Table (In Progress)
+See the [full lab guide](lab3/README.md) for additional routing, deployment and cleanup instructions.
 
-Implementing the Chord protocol in Go to build a decentralized distributed hash table (DHT).
-
-**Core implementation:**
-- Node identification and consistent hashing using SHA-1.
-- Logical identifier ring and node membership.
-- TCP-based communication using a custom RPC client-server implementation.
-- Node creation and joining an existing Chord network.
-- Successor and predecessor management.
-- Successor lists for improved resilience.
-- Finger tables for efficient node routing.
-- Iterative lookup to locate the node responsible for a given identifier.
-- Periodic stabilization and maintenance operations to handle changes in network membership.
-
-**Planned advanced extensions:**
-- Fault-tolerant distributed storage with data replication across multiple nodes.
-- Kademlia-style routing implementation.
-- Performance evaluation comparing Chord and Kademlia routing approaches.
-- Docker-based deployment and experimentation with distributed nodes on AWS.
-
-**Concepts:** Distributed hash tables, consistent hashing, decentralized routing, node discovery, fault tolerance, replication, and distributed storage.
-
-## Technologies
-
-- **Languages:** Go, Python
-- **Networking:** TCP, HTTP, RPC
-- **Concurrency:** Goroutines, Channels, Mutexes
-- **Containerization:** Docker, Docker Compose
-- **Cloud Infrastructure:** AWS EC2
-- **Tools:** Git, GitHub, Linux
+[All distributed systems labs](https://github.com/ritvik130/Distributed-Systems-Labs/tree/main)
