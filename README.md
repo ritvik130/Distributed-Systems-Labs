@@ -1,6 +1,6 @@
 # Distributed Systems Labs
 
-This repository contains implementations developed as part of the Distributed Systems course at Chalmers University of Technology. The labs explore distributed communication, concurrency, coordination, fault tolerance, and decentralized systems using Go.
+This repository contains implementations developed as part of the Distributed Systems course at Chalmers University of Technology. The labs explore distributed communication, concurrency, coordination, consensus, fault tolerance, and decentralized systems using Go.
 
 ## Lab 1 – HTTP Server & Publish-Subscribe
 
@@ -100,13 +100,71 @@ Implemented a decentralized distributed hash table (DHT) based on the Chord prot
 - [lab3/chord-testing](https://github.com/ritvik130/Distributed-Systems-Labs/tree/lab3/chord-testing/lab3) – Chord implementation with the complete test suite.
 - [lab3/kademlia-testing](https://github.com/ritvik130/Distributed-Systems-Labs/tree/lab3/kademlia-testing/lab3) – Hybrid implementation with the complete test suite.
 
+## Lab 4 – Raft Consensus Algorithm
+
+Implemented the Raft distributed consensus algorithm in Go, based on the original Raft paper and the MIT 6.5840 distributed systems lab framework. The implementation covers leader election, log replication, persistence, and snapshot-based log compaction.
+
+### Leader Election (2A)
+
+- Follower, Candidate, and Leader state transitions.
+- Randomized election timeouts to reduce split votes.
+- Concurrent RequestVote RPCs and majority-based voting.
+- Periodic heartbeats for maintaining leadership.
+- Automatic leader re-election following failures and network partitions.
+- Term-based rejection of outdated RPCs.
+- Election restrictions based on log freshness.
+
+### Log Replication (2B)
+
+- Leader-based replication of client commands.
+- Concurrent AppendEntries RPCs with batched log entries.
+- Per-follower replication tracking using nextIndex and matchIndex.
+- Log consistency verification and conflicting suffix replacement.
+- Fast backup optimization using conflict terms and indices.
+- Protection against delayed and out-of-order RPC responses.
+- Majority-based commitment with current-term safety restrictions.
+- Ordered delivery of committed commands to the application.
+- Condition variables and channels for efficient synchronization.
+- Graceful goroutine shutdown.
+
+### Persistence & Fault Tolerance (2C)
+
+- Persistence of election terms, voting decisions, and log entries.
+- Binary serialization and deserialization using labgob.
+- Persistent state recovery following server crashes and restarts.
+- Recovery from network partitions and unreliable communication.
+- Synchronization of persistent state updates using mutexes.
+
+### Snapshots & Log Compaction (2D)
+
+- Snapshot-based log compaction to limit log growth.
+- Global log indexing across compacted log prefixes.
+- Preservation of snapshot boundary indices and terms.
+- InstallSnapshot RPC for followers that fall behind compacted logs.
+- Persistence and recovery of snapshot data.
+- Retention of matching log suffixes during snapshot installation.
+- Ordered delivery of snapshots and committed commands.
+
+### Code Organization & Testing
+
+- Modular source files organized by election, replication, commitment, persistence, snapshots, and log management.
+- Testing using the provided MIT 6.5840 Raft test suite.
+- Election stability, replication consistency, crash recovery, and network partition testing.
+- Unreliable RPC communication and network churn testing.
+- Snapshot creation, installation, and recovery testing.
+- Repeated and parallel test execution with the Go Race Detector.
+
+**Concepts:** Distributed consensus, replicated state machines, leader election, quorum-based replication, logical terms, log consistency, persistence, crash recovery, snapshots, log compaction, concurrency, and fault tolerance.
+
+**Implementation:** [lab4](./lab4) – Raft consensus implementation covering Parts 2A, 2B, 2C, and 2D.
+
 ## Repository Structure
 
 The `main` branch contains the latest integrated implementations of all completed labs. Dedicated branches preserve individual implementations and their corresponding test suites.
 
 | Branch | Description |
 |---|---|
-| `main` | Latest integrated implementations |
+| `main` | Latest integrated implementations, including Raft |
 | `lab1/http-server` | HTTP Server and Publish-Subscribe |
 | `lab2/basic` | Basic MapReduce |
 | `lab2/advanced` | Advanced MapReduce |
@@ -115,15 +173,16 @@ The `main` branch contains the latest integrated implementations of all complete
 | `lab3/kademlia` | Chord–Kademlia hybrid DHT |
 | `lab3/kademlia-testing` | Hybrid with complete test suite |
 
-Each lab directory contains its own README with build, deployment, and execution instructions.
+Individual lab directories contain the corresponding implementations and supporting materials.
 
 ## Technologies
 
 - **Languages:** Go, Python
 - **Networking:** TCP, HTTP, RPC
-- **Serialization:** JSON
-- **Concurrency:** Goroutines, Channels, Mutexes, WaitGroups
+- **Serialization:** JSON, Gob (labgob)
+- **Concurrency:** Goroutines, Channels, Mutexes, WaitGroups, Condition Variables, Atomic Operations
+- **Distributed Systems:** MapReduce, Publish-Subscribe, Chord, Kademlia, Raft
 - **Containerization:** Docker, Docker Compose
 - **Cloud Infrastructure:** AWS EC2
-- **Testing:** Go Testing, Race Detector, Performance Benchmarks
+- **Testing:** Go Testing, Race Detector, Performance Benchmarks, Fault Injection
 - **Tools:** Git, GitHub, Linux
