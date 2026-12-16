@@ -36,11 +36,11 @@ Clone the repository (skip this if using the submitted source archive):
 
 ```bash
 cd ~
-git clone -b main https://github.com/ritvik130/Distributed-Systems-Labs.git
+git clone -b lab2/advanced https://github.com/ritvik130/Distributed-Systems-Labs.git
 cd Distributed-Systems-Labs/lab2/src
 ```
 
-For an existing checkout, use `git pull --ff-only origin main` and check `git log -1 --oneline`.
+For an existing checkout, use `git pull --ff-only origin lab2/advanced` and check `git log -1 --oneline`.
 
 ## 2. Build
 
